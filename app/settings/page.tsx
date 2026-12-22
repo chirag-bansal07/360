@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Shell, { setCompany } from '@/components/Shell';
+import Shell, { setCompany, useLogin } from '@/components/Shell';
+import PasswordForm from '@/components/PasswordForm';
 import Num from '@/components/Num';
 import { readLogo } from '@/components/CompanySetup';
 import { api } from '@/lib/client';
@@ -25,6 +26,7 @@ export default function SettingsPage() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [dropKey, setDropKey] = useState(false);
+  const user = useLogin();
   useEffect(() => { api('/api/settings').then((r) => setS(r.settings)).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
   if (!s) return <Shell>{msg ? <div className="error">{msg.text}</div> : <p className="muted">Loading…</p>}</Shell>;
 
@@ -90,6 +92,11 @@ export default function SettingsPage() {
         </table>
         <div className="card-body muted small">Add the exact make and model you quote (name, watt and datasheet size) so the report shows it. A module that a design still uses cannot be removed.</div>
       </div>
+
+      {user && <div className="card"><div className="card-head">Password</div><div className="card-body" style={{ maxWidth: 620 }}>
+        <p className="muted small" style={{ marginTop: 0 }}>You sign in as <b>{user.email}</b>. Changing the password signs out every other device.</p>
+        <PasswordForm login={user.email} onDone={() => { setMsg({ ok: true, text: 'Your password is changed.' }); window.scrollTo(0, 0); }} />
+      </div></div>}
 
       <div className="card"><div className="card-head">Generation calculation<button className="btn sm" onClick={() => setS({ ...s, losses: DEFAULT_LOSSES })}>Reset to defaults</button></div><div className="card-body" style={{ maxWidth: 720 }}>
         {LOSS_FIELDS.map(([k, label, help, min, max, step]) => (

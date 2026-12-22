@@ -168,15 +168,12 @@ const { map, row } = await seed();
 if (only.has('seed')) { await browser.close(); console.log(missing.join(' | ') || 'seeded'); process.exit(0); }
 const mapId = map.designs[0].id, tryId = map.designs[1].id, rowId = row.designs[0].id;
 
-if (LOGIN && (want('signin') || want('signup'))) {
-  await page.goto(`${LOGIN}/login`); await page.getByText('Create an account').waitFor(); await wait(400);
+if (LOGIN && want('signin')) {
+  await page.goto(`${LOGIN}/login`); await page.locator('#li-id').waitFor(); await wait(400);
   const f = (l) => page.locator('form div', { has: page.locator('label', { hasText: l }) }).last();
   await page.setViewportSize({ width: 860, height: 560 });
-  await page.locator('input[type=email]').fill('design@suryoday.example'); await page.locator('input[type=password]').fill('example-password');
-  await shot('signin', [[f('Email')], [f('Password')], page.locator('form .btn.primary'), page.locator('.switch-mode a')]);
-  await page.getByText('Create an account').click(); await page.setViewportSize({ width: 860, height: 680 }); await wait(300);
-  await f('Your name').locator('input').fill('Asha Verma'); await f('Sign-up code').locator('input').fill('your-code-here');
-  await shot('signup', [f('Your name'), [f('Email'), f('Password')], f('Sign-up code'), page.locator('form .btn.primary')]);
+  await page.locator('#li-id').fill('suryoday'); await page.locator('#li-pw').fill('example-password');
+  await shot('signin', [[f('login ID')], [f('Password')], page.locator('form .btn.primary')]);
   await normal();
 }
 if (want('dashboard')) {

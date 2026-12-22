@@ -2,8 +2,9 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { apiKeep, forgetAll, stored } from '@/lib/client';
+import { apiKeep, apiRecent, forgetAll, stored } from '@/lib/client';
 import CompanySetup from './CompanySetup';
+import PasswordForm from './PasswordForm';
 
 const Icon = ({ d }: { d: string }) => (
   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
@@ -12,7 +13,7 @@ const Icon = ({ d }: { d: string }) => (
 // The company's own name and logo, loaded once and kept for the rest of the visit.
 type Company = { name: string; logo: string; email?: string; phone?: string; address?: string };
 let company: Company | null = null;
-type Me = { hosted: boolean; user: { email: string; name: string; role?: string } | null };
+type Me = { hosted: boolean; user: { email: string; name: string; role?: string; mustChange?: boolean } | null };
 let meKept: Me | null = null;
 let asked = false; // both are loaded again once per visit
 let setupNeeded = false; // a new login that has not given its company details yet
@@ -24,18 +25,21 @@ export function useCompany(): Company | null {
 }
 export function setCompany(c: Company) { company = c; if (typeof window !== 'undefined') window.dispatchEvent(new Event('company-changed')); }
 
+export const useLogin = () => { const [u, setU] = useState(meKept?.user || null); useEffect(() => { apiRecent<Me>('/api/auth/me').then((m) => setU(m.user)).catch(() => {}); }, []); return u; };
+
 export default function Shell({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [me, setMe] = useState<Me | null>(meKept);
   const co = useCompany();
   const [setup, setSetup] = useState(setupNeeded);
+  const [newPass, setNewPass] = useState(false); // still has the password they were given
   useEffect(() => {
     // what the last visit showed appears at once; the fresh answer replaces it when it arrives
     if (!company) { const c = stored('/api/settings')?.settings?.company; if (c) setCompany(c); }
     if (!meKept) { const m = stored<Me>('/api/auth/me'); if (m?.user || m?.hosted === false) { meKept = m; setMe(m); } }
     if (!asked) {
       asked = true;
-      const who = apiKeep<Me>('/api/auth/me').then((m) => { meKept = m; setMe(m); }).catch(() => {});
+      const who = apiKeep<Me>('/api/auth/me').then((m) => { meKept = m; setMe(m); setNewPass(!!m.user?.mustChange); }).catch(() => {});
       apiKeep('/api/settings').then(async (d) => {
         if (d?.settings?.company) setCompany(d.settings.company);
         if (d?.settings?.needsSetup) { await who; setupNeeded = true; setSetup(true); } // the sign-in name and email are offered as a start
@@ -61,7 +65,8 @@ export default function Shell({ children }: { children: ReactNode }) {
         </div>
       </aside>
       <main className="main">{children}</main>
-      {setup && <CompanySetup suggested={{ name: me?.user?.name || '', email: me?.user?.email || '' }} onDone={(s) => { setupNeeded = false; setSetup(false); if (s?.company) setCompany(s.company); }} />}
+      {newPass && <PasswordForm first login={me?.user?.email} onDone={() => { forgetAll(); window.location.href = '/'; }} />}
+      {setup && !newPass && <CompanySetup suggested={{ name: me?.user?.name || '', email: me?.user?.email?.includes('@') ? me.user.email : '' }} onDone={(s) => { setupNeeded = false; setSetup(false); if (s?.company) setCompany(s.company); }} />}
     </div>
   );
 }

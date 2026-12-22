@@ -23,10 +23,12 @@ export function ensureSchema(): Promise<void> {
         id text primary key, email text not null unique, name text not null default '', pass text not null,
         failed int not null default 0, locked_until timestamptz, created_at timestamptz not null default now())`,
       q`alter table users add column if not exists sv int not null default 0`, // session version: raised on sign-out
-      // role: 'admin' runs the app (Google key), 'company' is a normal sign-up. The admin is set directly in the database, never through sign-up.
+      // role: 'admin' runs the app (Google key), 'company' is a customer. Accounts are made with scripts/account.mjs, always as 'company'; the admin is set directly in the database.
       q`alter table users add column if not exists role text not null default 'company'`,
       // solar: this login may use the Google Solar API aerial picture. Off for everyone unless switched on for that login in the database.
       q`alter table users add column if not exists solar boolean not null default false`,
+      // must_change: the password was set by the owner of the app; the user has to choose their own before anything else opens
+      q`alter table users add column if not exists must_change boolean not null default false`,
       q`create unique index if not exists users_one_admin on users ((true)) where role = 'admin'`, // never more than one admin
       q`create table if not exists app_settings (key text primary key, value text not null)`,
       q`create table if not exists workspaces (
@@ -77,7 +79,7 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
 
 // Session version of a user. It is remembered for five seconds, so the several checks made while one screen loads
 // (data, map tiles, pictures) cost one query. "fresh" always asks the database.
-const seen = new Map<string, { sv: number | null; at: number }>();
+const seen = new Map<string, { sv: number | null; must: boolean; at: number }>();
 const asking = new Map<string, Promise<number | null>>();
 export async function sessionVersion(userId: string, fresh = false): Promise<number | null> {
   const hit = seen.get(userId);
@@ -86,14 +88,19 @@ export async function sessionVersion(userId: string, fresh = false): Promise<num
   if (!p) {
     p = (async () => {
       await ensureSchema();
-      const rows = (await sql()`select sv from users where id = ${userId}`) as any[];
+      const rows = (await sql()`select sv, must_change from users where id = ${userId}`) as any[];
       const sv = rows.length ? (rows[0].sv as number) : null;
       if (seen.size > 5000) seen.clear();
-      seen.set(userId, { sv, at: Date.now() });
+      seen.set(userId, { sv, must: rows[0]?.must_change === true, at: Date.now() });
       return sv;
     })().finally(() => asking.delete(userId));
     asking.set(userId, p);
   }
   return p;
+}
+// Whether this user still has the password they were given. Read together with the session version, so it costs no extra query.
+export async function mustChange(userId: string): Promise<boolean> {
+  if (!seen.has(userId)) await sessionVersion(userId, true);
+  return seen.get(userId)?.must === true;
 }
 export const forgetSession = (userId: string) => { seen.delete(userId); };

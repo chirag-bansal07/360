@@ -3,8 +3,7 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 import { cookies } from 'next/headers';
 import { COOKIE, HOSTED, MAX_AGE, signSession, verifySession } from './session';
-import { allow, ensureSchema, forgetSession, sessionVersion, sql } from './pg';
-import { uid } from './catalog';
+import { allow, ensureSchema, forgetSession, mustChange, sessionVersion, sql } from './pg';
 import { InputError } from './validate';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -22,7 +21,8 @@ export async function checkPassword(pw: string, stored: string): Promise<boolean
 }
 
 export const cleanEmail = (e: any) => String(e || '').trim().toLowerCase();
-export const validEmail = (e: string) => e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+// an account is named by an email address, or by a plain login ID such as "mycompany"
+export const validLogin = (e: string) => e.length <= 200 && (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || /^[a-z0-9][a-z0-9._-]{2,59}$/.test(e));
 
 export async function startSession(userId: string, version: number) {
   (await cookies()).set(COOKIE, signSession(userId, version), { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: MAX_AGE });
@@ -65,7 +65,8 @@ type Handler = (req: Request, ctx: any) => Promise<Response> | Response;
 export function guard<H extends Handler>(handler: H): H {
   return (async (req: Request, ctx: any) => {
     try {
-      await requireUserId();
+      const id = await requireUserId();
+      if (HOSTED && (await mustChange(id))) return Response.json({ error: 'Choose your own password first.', mustChange: true }, { status: 403 });
       return await handler(req, ctx);
     } catch (e) {
       if (e instanceof SyntaxError) return Response.json({ error: 'The request could not be read.' }, { status: 400 });
@@ -77,27 +78,32 @@ export function guard<H extends Handler>(handler: H): H {
   }) as H;
 }
 
-// Every new account needs the sign-up code (SIGNUP_CODE, at least 12 characters). Without one, sign-up is closed.
-const signupCode = () => { const c = process.env.SIGNUP_CODE || ''; return c.length >= 12 ? c : ''; };
-export const signupOpen = () => !!signupCode();
-export function codeMatches(code: any): boolean {
-  const want = Buffer.from(signupCode()), got = Buffer.from(String(code || ''));
-  return want.length > 0 && want.length === got.length && timingSafeEqual(want, got);
+// There is no sign-up: the owner of the app makes every account with scripts/account.mjs and hands over a first password.
+// Nothing but this function works until the user has replaced it. Passwords are kept only as a one-way hash.
+export function passwordProblem(pw: string): string {
+  if (pw.length < 10 || pw.length > 200) return 'Use a password of at least 10 characters.';
+  if (/^\d+$/.test(pw) || new Set(pw).size < 4) return 'This password is too easy to guess. Mix letters and numbers.';
+  return '';
 }
-
-export async function createUser(email: string, name: string, password: string): Promise<string | null> {
+// Gives the new session version, or the reason why the password was not changed. Every other device is signed out.
+export async function changePassword(id: string, current: string, next: string): Promise<{ version: number } | { error: string }> {
   await ensureSchema();
-  const id = 'u' + uid() + uid();
-  const pass = await hashPassword(password);
-  // Every sign-up is a company login. The admin role is never granted here; it is only set directly in the database.
-  const rows = (await sql()`insert into users (id, email, name, pass, role) values (${id}, ${email}, ${name}, ${pass}, 'company') on conflict (email) do nothing returning id`) as any[];
-  return rows.length ? id : null;
+  const u = ((await sql()`select pass, sv, must_change from users where id = ${id}`) as any[])[0];
+  if (!u) return { error: 'Please sign in again.' };
+  if (!u.must_change && !(await checkPassword(current, u.pass))) return { error: 'The current password is not correct.' };
+  const bad = passwordProblem(next);
+  if (bad) return { error: bad };
+  if (await checkPassword(next, u.pass)) return { error: 'Choose a password that is different from the one you have now.' };
+  const rows = (await sql()`update users set pass = ${await hashPassword(next)}, must_change = false, sv = sv + 1, failed = 0, locked_until = null
+    where id = ${id} and sv = ${u.sv} returning sv`) as any[];
+  forgetSession(id);
+  return rows.length ? { version: rows[0].sv } : { error: 'Please sign in again.' };
 }
 
 // Checks a sign-in. The attempt is counted and the lock is checked in one database statement, so parallel
 // guesses cannot slip past the limit: eight wrong passwords in a row lock the account for 15 minutes.
 // Unknown email, wrong password and locked account all give the same answer.
-export const LOGIN_FAILED = 'The email or password is not correct. After several wrong attempts an account is paused for 15 minutes.';
+export const LOGIN_FAILED = 'The login or password is not correct. After several wrong attempts an account is paused for 15 minutes.';
 export async function login(email: string, password: string): Promise<{ id: string; version: number } | null> {
   await ensureSchema();
   const q = sql();
@@ -114,9 +120,9 @@ export async function login(email: string, password: string): Promise<{ id: stri
   return { id: u.id, version: u.sv };
 }
 
-export async function userInfo(id: string): Promise<{ email: string; name: string; role: 'admin' | 'company' } | null> {
+export async function userInfo(id: string): Promise<{ email: string; name: string; role: 'admin' | 'company'; mustChange: boolean } | null> {
   await ensureSchema();
-  const rows = (await sql()`select email, name, role from users where id = ${id}`) as any[];
+  const rows = (await sql()`select email, name, role, must_change as "mustChange" from users where id = ${id}`) as any[];
   return rows[0] || null;
 }
 

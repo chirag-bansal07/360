@@ -33,22 +33,16 @@ export const SECTIONS: Section[] = [
     id: 'signin', title: 'Signing in', lead: 'Every company has its own login. Your projects are visible only to that login.',
     parts: [
       { kind: 'shot', id: 'signin', caption: 'The sign-in page', notes: [
-        { t: 'Email', d: 'The email address your account was made with.' },
+        { t: 'Email or login ID', d: 'The login you were given.' },
         { t: 'Password', d: 'Capital and small letters matter.' },
         { t: 'Sign in', d: 'You stay signed in on this computer for 14 days, or until you sign out.' },
-        { t: 'Create an account', d: 'For new companies. It is shown only while sign-up is open.' },
       ] },
-      { kind: 'shot', id: 'signup', caption: 'Creating an account', notes: [
-        { t: 'Your name', d: 'Shown at the bottom of the menu while you are signed in.' },
-        { t: 'Email and password', d: 'The password needs at least 10 characters.' },
-        { t: 'Sign-up code', d: 'You get this code from the person who gave you access to SunCraft3D.' },
-        { t: 'Create account', d: 'Signs you in straight away.' },
-      ] },
+      { kind: 'important', title: 'Choose your own password first', text: 'You are given a login and a first password. The first time you sign in, SunCraft3D asks for a new password: at least 10 characters, with letters and numbers. Nothing else opens until you have chosen it. You can change it again in **Settings**.' },
       { kind: 'important', title: 'Eight wrong passwords pause the account', text: 'After eight wrong attempts in a row, signing in is paused for 15 minutes. **Sign out**, at the bottom of the menu, signs you out on every device at once. Use it on a shared computer.' },
     ],
   },
   {
-    id: 'company', title: 'Your company details and logo', lead: 'You are asked for these the first time you sign in. They appear on your dashboard and on every report you make.',
+    id: 'company', title: 'Your company details and logo', lead: 'You are asked for these the first time you sign in, right after choosing your password. They appear on your dashboard and on every report you make.',
     parts: [
       { kind: 'shot', id: 'setup', caption: 'Company details on first sign-in', notes: [
         { t: 'Company name', d: 'Printed on the cover and at the foot of every report page.' },
@@ -407,7 +401,7 @@ export const SECTIONS: Section[] = [
         { q: 'Calculate generation is grey.', a: 'There are no panels in the design yet. Add at least one panel set.' },
         { q: 'It could not download the weather data.', a: 'The weather service did not answer. Check your internet connection and try again in a few minutes.' },
         { q: 'The 3D view does not start.', a: 'Turn on hardware acceleration in the browser settings, then reload the page. Updating the browser also helps.' },
-        { q: 'I forgot my password.', a: 'Contact the person who gave you access to SunCraft3D.' },
+        { q: 'I forgot my password.', a: 'Contact the person who gave you access to SunCraft3D. They can give you a new first password; your projects stay as they are.' },
         { q: 'My customer says the link does not work.', a: 'The link was turned off, or the design, report or project was deleted. Share it again and send the new link.' },
       ] },
     ],

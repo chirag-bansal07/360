@@ -2,26 +2,19 @@
 import { useEffect, useState } from 'react';
 import { forgetAll } from '@/lib/client';
 
+// Accounts are made by the owner of the app, so there is only signing in here.
 export default function LoginPage() {
-  const [mode, setMode] = useState<'login' | 'signup'>('login');
-  const [canSignup, setCanSignup] = useState(false);
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    forgetAll(); // lists kept from an earlier login are removed
-    fetch('/api/auth/me').then((r) => r.json()).then((d) => setCanSignup(!!d.signupOpen)).catch(() => {});
-  }, []);
+  useEffect(() => { forgetAll(); }, []); // lists kept from an earlier login are removed
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setError('');
     try {
-      const res = await fetch(`/api/auth/${mode}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, email, password, code }) });
+      const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(data.error || 'Something went wrong. Try again.'); setBusy(false); return; }
       window.location.href = '/';
@@ -36,23 +29,12 @@ export default function LoginPage() {
       <form onSubmit={submit} className="card login-card">
         <div className="card-body">
           <div className="brand"><span className="brand-mark" /><span>SunCraft<small>3D</small></span></div>
-          <h1>{mode === 'login' ? 'Sign in' : 'Create an account'}</h1>
-          <p className="muted lead">
-            {mode === 'login' ? 'Use the email and password of your SunCraft3D account.' : 'You need the sign-up code from the owner of this app.'}
-          </p>
-          {error && <div className="error" style={{ marginBottom: 12 }}>{error}</div>}
-          {mode === 'signup' && <div style={{ marginBottom: 10 }}><label className="small">Your name</label><input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></div>}
-          <div style={{ marginBottom: 10 }}><label className="small">Email</label><input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></div>
-          <div style={{ marginBottom: 10 }}><label className="small">Password{mode === 'signup' ? ' (at least 10 characters)' : ''}</label><input className="input" type="password" required minLength={mode === 'signup' ? 10 : 1} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} /></div>
-          {mode === 'signup' && <div style={{ marginBottom: 10 }}><label className="small">Sign-up code</label><input className="input" required value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" /></div>}
-          <button className="btn primary" style={{ width: '100%', justifyContent: 'center', marginTop: 6 }} disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : 'Create account'}</button>
-          {canSignup && (
-            <p className="small switch-mode">
-              {mode === 'login'
-                ? <a href="#" onClick={(e) => { e.preventDefault(); setMode('signup'); setError(''); }}>Create an account</a>
-                : <a href="#" onClick={(e) => { e.preventDefault(); setMode('login'); setError(''); }}>I already have an account</a>}
-            </p>
-          )}
+          <h1>Sign in</h1>
+          <p className="muted lead">Use the login and password you were given for SunCraft3D.</p>
+          {error && <div className="error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+          <div style={{ marginBottom: 10 }}><label className="small" htmlFor="li-id">Email or login ID</label><input id="li-id" className="input" required autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></div>
+          <div style={{ marginBottom: 10 }}><label className="small" htmlFor="li-pw">Password</label><input id="li-pw" className="input" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></div>
+          <button className="btn primary" style={{ width: '100%', justifyContent: 'center', marginTop: 6 }} disabled={busy}>{busy ? 'Please wait…' : 'Sign in'}</button>
         </div>
       </form>
     </div>
