@@ -15,3 +15,6 @@ docs/arka-walkthrough-notes.md
 signup-code.txt
 data/shares.json
 data/solar
+
+# the customer guide is part of the site
+!public/guide/SunCraft3D-User-Guide.pdf
