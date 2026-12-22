@@ -1,7 +1,8 @@
 import { solarAllowed, guard } from '@/lib/auth';
-import { readDb, writeDb, json, fail, thumbUrl } from '@/lib/store';
+import { readDb, updateDb, json, fail, thumbUrl } from '@/lib/store';
 import { uid, newDesign } from '@/lib/catalog';
 import { guessUtcOffset } from '@/lib/sun';
+import { layoutSheds, rectPoints } from '@/lib/sheds';
 import type { Project, Shed } from '@/lib/types';
 
 const num = (v: any, min: number, max: number, dflt: number) => { const n = Number(v); return isFinite(n) ? Math.max(min, Math.min(max, n)) : dflt; };
@@ -29,34 +30,33 @@ export const POST = guard(async function POST(req: Request) {
   if (!noMap && !placed) return fail('Pick the project location first.');
   const design = newDesign('Design 1');
   if (noMap) {
-    // one shed or several: they stand in a row from west to east, "gap" metres apart, the row centred on the site point
+    // one shed or several: they stand in rows from west to east, "gap" metres apart, the group centred on the site point
     const list: any[] = Array.isArray(b.sheds) ? b.sheds : [b.shed];
     if (!list.length || list.length > 20) return fail('Enter between 1 and 20 sheds.');
     const ok = (v: any) => Number(v) >= 1 && Number(v) <= 1000;
     const bad = list.findIndex((s) => !ok(s?.length) || !ok(s?.width));
     if (bad >= 0) return fail(`Enter the length and width of shed ${bad + 1} in metres (1 to 1000).`);
-    const gap = list.length > 1 ? num(b.gap, 0, 200, 3) : 0, r = (v: number) => Math.round(v * 100) / 100;
-    let x = -(list.reduce((s, q) => s + Number(q.length), 0) + gap * (list.length - 1)) / 2;
+    const at = layoutSheds(list.map((q) => ({ length: Number(q.length), width: Number(q.width) })), num(b.gap, 0, 200, 3), Math.round(num(b.perRow, 1, 20, list.length)));
     design.sheds = list.map((q, i) => {
-      const L = Number(q.length), W = Number(q.width), tilt = num(q.tilt, 0, 60, 0), x0 = r(x), x1 = r(x + L);
-      x += L + gap;
+      const p = at[i], tilt = num(q.tilt, 0, 60, 0);
       // a rectangle: length runs east-west, width north-south
-      const shed: Shed = { id: uid(), name: `Shed ${i + 1}`, points: [[x0, -W / 2], [x1, -W / 2], [x1, W / 2], [x0, W / 2]], height: num(q.height, 0, 80, 6), setback: num(q.setback, 0, 10, 0.3) };
+      const shed: Shed = { id: uid(), name: `Shed ${i + 1}`, points: rectPoints(p.x, p.z, p.length, p.width, 0), height: num(q.height, 0, 80, 6), setback: num(q.setback, 0, 10, 0.3) };
       if (tilt > 0) { shed.tilt = tilt; shed.slopeAz = num(q.slopeAz, 0, 359.99, 180); }
       return shed;
     });
   }
-  const db = (await readDb());
+  const imagery = (await solarAllowed()) ? { imagery: 'auto' as const } : {};
+  return updateDb((db) => {
   const project: Project = {
     id: uid(), number: db.nextNumber++, name: String(b.name).trim(), clientName: String(b.clientName).trim(),
     phone: String(b.phone || '').trim(), email: String(b.email || '').trim(), address: String(b.address || '').trim(),
     displayAddress: String(b.displayAddress || b.address || '').trim(), type: b.type === 'residential' ? 'residential' : 'commercial',
     lat, lng, utcOffset: guessUtcOffset(lat, lng), createdAt: new Date().toISOString(), weather: null,
     ...(noMap ? { noMap: true } : {}),
-    ...((await solarAllowed()) ? { imagery: 'auto' as const } : {}),
+    ...imagery,
     designs: [design],
   };
   db.projects.push(project);
-  await writeDb(db);
   return json({ project });
+  });
 });

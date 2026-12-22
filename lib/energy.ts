@@ -2,9 +2,9 @@
 // Method: monthly average weather -> typical day per month -> hourly steps.
 // Hourly split: Collares-Pereira & Rabl. Tilted plane: isotropic sky (Liu & Jordan).
 // Reflection: ASHRAE incidence modifier. Cell temperature: NOCT model.
-import type { Design, LossRow, LossSettings, ModuleSpec, MonthRow, Results, Weather } from './types';
+import type { Design, LossRow, LossSettings, ModuleSpec, MonthRow, Pt, Results, Shed, Weather } from './types';
 import { findModule } from './catalog';
-import { shedRoofY, shedUnder, shedNormal, tipToRoof, blockSlots, blockYaw, designSignature, designTotals, rad, PANEL_THICK } from './geometry';
+import { shedRoofY, shedUnder, shedNormal, shedTopY, pointInPoly, tipToRoof, blockSlots, blockYaw, designSignature, designTotals, rad, PANEL_THICK } from './geometry';
 import { MID_DAY, MONTHS, MONTH_DAYS, sunVector, sunsetHourAngle } from './sun';
 
 const HOURS = 16; // solar hours 4.5 .. 19.5
@@ -45,6 +45,28 @@ function rayHitsBox(o: number[], s: number[], b: Box) {
   return true;
 }
 
+// A neighbouring building as something that throws a shadow: its outline, from the ground up to its roof plane.
+// The ray to the sun is followed over the outline; it is blocked where it runs below the roof.
+export function rayHitsShed(o: number[], s: number[], shed: Shed, top: number): boolean {
+  if (o[1] >= top) return false; // the sun is always above: a ray that starts higher than the roof never meets it
+  const p = shed.points, cuts = [0];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b: Pt = p[(i + 1) % p.length], ex = b[0] - a[0], ez = b[1] - a[1], det = s[0] * ez - s[2] * ex;
+    if (Math.abs(det) < 1e-12) continue;
+    const ax = a[0] - o[0], az = a[1] - o[2], t = (ax * ez - az * ex) / det, u = (ax * s[2] - az * s[0]) / det;
+    if (t > 0 && u >= 0 && u <= 1) cuts.push(t);
+  }
+  cuts.sort((x, y) => x - y);
+  cuts.push(cuts[cuts.length - 1] + 1e4); // only matters for a ray that starts inside and never leaves (the sun straight overhead)
+  const below = (t: number) => o[1] + s[1] * t < shedRoofY(shed, o[0] + s[0] * t, o[2] + s[2] * t) - 1e-3;
+  for (let i = 1; i < cuts.length; i++) {
+    const t0 = cuts[i - 1], t1 = cuts[i], m = (t0 + t1) / 2;
+    if (t1 - t0 < 1e-9 || !pointInPoly(o[0] + s[0] * m, o[2] + s[2] * m, p)) continue;
+    if (below(t0) || below(t1)) return true; // height above the roof changes evenly along the ray: the ends decide
+  }
+  return false;
+}
+
 export function simulate(lat: number, design: Design, mods: ModuleSpec[], weather: Weather, losses: LossSettings): Omit<Results, 'calculatedAt'> {
   const totals = designTotals(design, mods);
 
@@ -80,6 +102,8 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
     groups.push({ blockIndex: -1, flush: false, boxes: [box], c: box.c, r: box.r });
   }
 
+  const buildings = (design.sheds || []).filter((q) => q.points.length >= 3 && q.height > 0).map((shed) => ({ shed, top: shedTopY(shed) }));
+
   // ---------- shading: which panels are in shadow at each sample hour ----------
   const shadeFrac = blocks.map(() => Array.from({ length: 12 }, () => new Float32Array(HOURS)));
   const access: Results['access'] = {};
@@ -91,6 +115,7 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
       if (s[1] < 0.05) continue;
       sunUp++;
       blocks.forEach((bl, bi) => {
+        const near = buildings.filter((q) => q.shed.id !== bl.b.shedId);
         let shadedCount = 0;
         bl.panels.forEach((p, pi) => {
           const o = [p.box.c[0] + bl.n[0] * 0.05, p.box.c[1] + bl.n[1] * 0.05, p.box.c[2] + bl.n[2] * 0.05];
@@ -105,6 +130,7 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
             }
             if (hit) break;
           }
+          if (!hit) hit = near.some((q) => rayHitsShed(o, s, q.shed, q.top));
           if (hit) shadedCount++; else unshaded[bi][pi]++;
         });
         if (bl.panels.length) shadeFrac[bi][mth][k] = shadedCount / bl.panels.length;

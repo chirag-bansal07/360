@@ -33,7 +33,7 @@ export async function proxy(req: NextRequest) {
   }
 
   if (HOSTED) {
-    const shared = pathname.startsWith('/view/') || pathname.startsWith('/report/') || pathname.startsWith('/api/share/');
+    const shared = pathname.startsWith('/view/') || pathname.startsWith('/report/') || pathname.startsWith('/api/share/') || pathname === '/guide' || pathname.startsWith('/guide/'); // the user guide holds no data
     if (shared) return NextResponse.next();
     const open = pathname === '/login' || pathname.startsWith('/api/auth/');
     let signedIn = false;
@@ -61,4 +61,4 @@ export async function proxy(req: NextRequest) {
   return NextResponse.next();
 }
 
-export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'] };
+export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico|icon.svg).*)'] };

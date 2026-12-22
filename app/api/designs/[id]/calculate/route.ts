@@ -1,4 +1,4 @@
-import { readDb, writeDb, findDesign, json, fail } from '@/lib/store';
+import { readDb, updateDb, findDesign, json, fail } from '@/lib/store';
 import { guard } from '@/lib/auth';
 import { allModules } from '@/lib/catalog';
 import { designTotals } from '@/lib/geometry';
@@ -39,11 +39,12 @@ export const POST = guard(async function POST(_req: Request, ctx: { params: Prom
   }
   const results = { ...simulate(project.lat, design, mods, project.weather, db.settings.losses), calculatedAt: new Date().toISOString() };
   // the design may have been saved again while weather was downloading
-  const fresh = (await readDb());
-  const again = findDesign(fresh, id);
-  if (!again) return fail('Design not found.', 404);
-  again.project.weather = project.weather;
-  again.design.results = results;
-  await writeDb(fresh);
-  return json({ results });
+  const weather = project.weather;
+  return updateDb((fresh) => {
+    const again = findDesign(fresh, id);
+    if (!again) return fail('Design not found.', 404);
+    again.project.weather = weather;
+    again.design.results = results;
+    return json({ results });
+  });
 });

@@ -2,11 +2,12 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import Shell from '@/components/Shell';
+import Shell, { useCompany } from '@/components/Shell';
 import { fmtDate, apiKeep, peek, preload, stored } from '@/lib/client';
 
 export default function Dashboard() {
   const router = useRouter();
+  const co = useCompany();
   const [list, setList] = useState<any[] | null>(() => peek('/api/projects')?.projects ?? null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -19,6 +20,12 @@ export default function Dashboard() {
   const commercial = (list || []).filter((p) => p.type === 'commercial').length;
   return (
     <Shell>
+      {co && (
+        <div className="company-head">
+          {co.logo ? <img src={co.logo} alt={co.name} /> : <Link href="/settings" className="add-logo">+ Add your logo</Link>}
+          <div><b>{co.name}</b><span>{[co.phone, co.email, co.address].filter(Boolean).join(' · ') || <Link href="/settings"><u>Add your contact details</u></Link>}</span></div>
+        </div>
+      )}
       <div className="page-head"><h1>Dashboard</h1><Link className="btn primary" href="/projects?new=1">+ Create new project</Link></div>
       {err && <div className="error">{err}</div>}
       <div className="tiles">

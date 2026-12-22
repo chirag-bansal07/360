@@ -1,4 +1,4 @@
-import { readDb, writeDb, json, fail, thumbUrl, settingsOut } from '@/lib/store';
+import { readDb, updateDb, json, fail, thumbUrl, settingsOut } from '@/lib/store';
 import { guard } from '@/lib/auth';
 import { removeProjectShares } from '@/lib/shares';
 
@@ -18,26 +18,26 @@ export const GET = guard(async function GET(_req: Request, ctx: Ctx) {
 export const PATCH = guard(async function PATCH(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   const b = await req.json();
-  const db = (await readDb());
+  return updateDb((db) => {
   const project = db.projects.find((p) => p.id === id);
   if (!project) return fail('Project not found.', 404);
   for (const k of ['name', 'clientName', 'phone', 'email', 'address', 'displayAddress'] as const) {
-    if (typeof b[k] === 'string') (project as any)[k] = b[k].trim();
+    if (typeof b[k] === 'string') (project as any)[k] = b[k].trim().slice(0, 500);
   }
   if (b.type === 'residential' || b.type === 'commercial') project.type = b.type;
   if (b.imagery === 'solar' || b.imagery === 'tiles') project.imagery = b.imagery;
   if (!project.name || !project.clientName) return fail('Project name and client name cannot be empty.');
-  await writeDb(db);
   return json({ project: slim(project) });
+  });
 });
 
 export const DELETE = guard(async function DELETE(_req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
-  const db = (await readDb());
-  const before = db.projects.length;
-  db.projects = db.projects.filter((p) => p.id !== id);
-  if (db.projects.length === before) return fail('Project not found.', 404);
-  await writeDb(db);
-  await removeProjectShares(id);
-  return json({ ok: true });
+  const res = await updateDb((db) => {
+    const before = db.projects.length;
+    db.projects = db.projects.filter((p) => p.id !== id);
+    return db.projects.length === before ? fail('Project not found.', 404) : json({ ok: true });
+  });
+  if (res.ok) await removeProjectShares(id);
+  return res;
 });

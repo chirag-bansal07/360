@@ -10,7 +10,7 @@ import type { Db, Design, Project, Settings } from './types';
 import { HOSTED } from './session';
 import { requireUserId } from './auth';
 import { ensureSchema, sql } from './pg';
-import { readDb, readDbOf, findDesign } from './store';
+import { DATA_DIR, readDb, readDbOf, findDesign } from './store';
 import { allModules, pictureFor } from './catalog';
 import { designTotals } from './geometry';
 
@@ -19,7 +19,7 @@ export type ReportItem = { token: string; designId: string; createdAt: string } 
 type Row = { token: string; userId: string; kind: 'view' | 'report'; projectId: string; designId: string; meta: ReportMeta | null; data: any; createdAt: string };
 export type Shared = { kind: 'view' | 'report'; createdAt: string; ownerId: string; design: Design; project: Omit<Project, 'designs'>; settings: Settings };
 
-const FILE = path.join(process.cwd(), 'data', 'shares.json');
+const FILE = path.join(DATA_DIR, 'shares.json');
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function localRows(): Row[] {

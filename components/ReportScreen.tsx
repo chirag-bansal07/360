@@ -5,9 +5,12 @@ import ShareDialog from '@/components/ShareDialog';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import { useDesign } from '@/lib/useDesign';
 import { api, fmt, fmt0, fmtDateTime, SHORT_MONTHS } from '@/lib/client';
-import { designTotals } from '@/lib/geometry';
-import { STRUCTURE_BRAND, structureOf } from '@/lib/catalog';
+import { blockSlots, designTotals, polyArea, shedAzimuth, shedTopY } from '@/lib/geometry';
+import { rectSize } from '@/lib/sheds';
+import { findModule, STRUCTURE_BRAND, structureOf } from '@/lib/catalog';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
+
+const compass = (az: number) => ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'][Math.round((((az % 360) + 360) % 360) / 45) % 8];
 
 type Pics = { top: string; jun9: string; jun17: string; dec9: string; dec17: string; irr: string; access: string };
 
@@ -54,7 +57,13 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
 
   if (!design || !project || !settings) return <div style={{ padding: 40 }}>{error ? <div className="error">{error}{!share && <> <Link href="/projects"><u>Back to projects</u></Link></>}</div> : 'Preparing report…'}</div>;
   const t = designTotals(design, mods), r = design.results, co = settings.company;
-  const PAGES = 6;
+  // several sheds: one more page (or two) with a row for each
+  const PER = 26, sheds = design.sheds.length > 1 ? design.sheds.map((q) => {
+    const sets = design.blocks.filter((b) => b.shedId === q.id).map((b) => { const m = findModule(mods, b.moduleId); return { m, n: blockSlots(b, m, design).active.length }; });
+    const modules = sets.reduce((a, x) => a + x.n, 0), area = polyArea(q.points), size = rectSize(q);
+    return { q, modules, area, size, kwp: sets.reduce((a, x) => a + (x.n * x.m.watt) / 1000, 0), cover: (sets.reduce((a, x) => a + x.n * x.m.length * x.m.width * Math.cos(((q.tilt || 0) * Math.PI) / 180), 0) / Math.max(area, 0.01)) * 100 };
+  }) : [];
+  const extra = Math.ceil(sheds.length / PER), PAGES = 6 + extra;
   const Brand = () => (co.logo ? <img src={co.logo} alt={co.name} /> : <span className="who"><span className="mark" />{co.name}</span>);
   // one A4 portrait page: logo header, body, numbered footer
   const page = (n: number, title: string, body: ReactNode) => (
@@ -109,7 +118,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
         {calcError && <div className="error" style={{ width: '210mm', maxWidth: '100%', margin: 0 }}>{calcError}</div>}
         {saveErr && <div className="error" style={{ width: '210mm', maxWidth: '100%', margin: 0 }}>The report could not be saved for sharing: {saveErr}</div>}
         {!share && r && stale && <div className="note" style={{ width: '210mm', maxWidth: '100%' }}>The layout changed after the last calculation. Press Recalculate so the report matches the layout.</div>}
-        {r && <div className="okmsg" style={{ width: '210mm', maxWidth: '100%' }}>“Download PDF” opens the print window. Choose <b>Save as PDF</b>, layout <b>Portrait</b>, paper <b>A4</b>, margins <b>None</b>, and tick <b>Background graphics</b>.</div>}
+        {r && <div className="okmsg" style={{ width: '210mm', maxWidth: '100%', background: '#fff', color: '#1d1d1f', borderRadius: 10, padding: '10px 14px' }}>“Download PDF” opens the print window. Choose <b>Save as PDF</b>, layout <b>Portrait</b>, paper <b>A4</b>, margins <b>None</b>, and tick <b>Background graphics</b>.</div>}
       </div>
       {/* hidden canvas used only to draw the pictures */}
       <div className="no-print" style={{ position: 'fixed', left: -5000, top: 0, width: 800, height: 800 }}>
@@ -146,7 +155,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
               <div><span>Prepared by</span><b>{co.name}</b></div>
               <div><span>Design</span><b>{design.name}</b></div>
             </div>
-            <footer className="rp-foot"><span>{co.name}{co.email ? ` · ${co.email}` : ''}{co.phone ? ` · ${co.phone}` : ''}</span><span>Page 1 of {PAGES}</span></footer>
+            <footer className="rp-foot"><span>{co.name}{co.email ? ` · ${co.email}` : ''}{co.phone ? ` · ${co.phone}` : ''}{co.address ? <br /> : null}{co.address}</span><span>Page 1 of {PAGES}</span></footer>
           </section>
 
           {/* 2 summary */}
@@ -180,14 +189,26 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
             </table>
           </>)}
 
+          {/* one row for each shed */}
+          {Array.from({ length: extra }, (_, k) => page(3 + k, 'Shed schedule', <>
+            <h2>Shed schedule{extra > 1 ? ` (${k + 1} of ${extra})` : ''}</h2>
+            <p className="lead">The {sheds.length} sheds of this plant and what is installed on each roof.</p>
+            <table className="rp-table">
+              <thead><tr><th>Shed</th><th>Size<small>m</small></th><th>Roof area<small>m² on plan</small></th><th>Height<small>m, low to high edge</small></th><th>Roof slope<small>down towards</small></th><th>Modules</th><th>Capacity<small>kWp</small></th><th>Covered<small>% of roof</small></th></tr></thead>
+              <tbody>{sheds.slice(k * PER, (k + 1) * PER).map((x) => <tr key={x.q.id}><td>{x.q.name}</td><td>{x.size ? `${fmt(x.size.length, 1)} × ${fmt(x.size.width, 1)}` : `${x.q.points.length} corners`}</td><td>{fmt(x.area, 0)}</td><td>{fmt(x.q.height, 1)}{x.q.tilt ? ` to ${fmt(shedTopY(x.q), 1)}` : ''}</td><td>{x.q.tilt ? `${fmt(x.q.tilt, 1)}° ${compass(x.q.slopeAz ?? shedAzimuth(x.q))}` : 'Flat'}</td><td>{fmt0(x.modules)}</td><td className="key">{fmt(x.kwp)}</td><td>{fmt(x.cover, 0)}</td></tr>)}</tbody>
+              {k === extra - 1 && <tfoot><tr><td>All sheds</td><td /><td>{fmt(t.shedArea, 0)}</td><td /><td /><td>{fmt0(sheds.reduce((a, x) => a + x.modules, 0))}</td><td>{fmt(sheds.reduce((a, x) => a + x.kwp, 0))}</td><td /></tr></tfoot>}
+            </table>
+          </>))}
+
           {/* 3 monthly */}
-          {page(3, 'Monthly generation', <>
+          {page(3 + extra, 'Monthly generation', <>
             <h2>Monthly generation</h2>
             <p className="lead">Expected electricity for each month of the first year, in kWh (units). The dashed line is the monthly average.</p>
             <svg className="rp-chart" viewBox="0 0 178 60" role="img" aria-label="Monthly generation in kWh">
               {[0, 0.25, 0.5, 0.75, 1].map((f) => <g key={f}><line className={f ? 'grid' : 'base'} x1={CX} x2={CX + CW} y1={cy(axisMax * f)} y2={cy(axisMax * f)} /><text x={CX - 1.5} y={cy(axisMax * f) + 0.9} textAnchor="end">{fmtK(axisMax * f)}</text></g>)}
-              {r.monthly.map((m, i) => <g key={i}><path className="bar" d={bar(i, m.ac)} /><text className="val" x={CX + i * band + band / 2} y={cy(m.ac) - 1.2} textAnchor="middle">{fmtK(m.ac)}</text><text x={CX + i * band + band / 2} y={CB + 4} textAnchor="middle">{SHORT_MONTHS[i]}</text></g>)}
+              {r.monthly.map((m, i) => <g key={i}><path className="bar" d={bar(i, m.ac)} /><text x={CX + i * band + band / 2} y={CB + 4} textAnchor="middle">{SHORT_MONTHS[i]}</text></g>)}
               <line className="avg" x1={CX} x2={CX + CW} y1={cy(avgM)} y2={cy(avgM)} />
+              {r.monthly.map((m, i) => <text key={i} className="val" x={CX + i * band + band / 2} y={cy(m.ac) - 1.2} textAnchor="middle">{fmtK(m.ac)}</text>)}
             </svg>
             <div className="rp-kpis three" style={{ marginTop: '3mm' }}>
               <div className="rp-kpi"><span>Best month</span><b>{r.monthly[best].month}</b><p>{fmt0(acs[best])} kWh</p></div>
@@ -203,7 +224,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
           </>)}
 
           {/* 4 shadows */}
-          {page(4, 'Shadow analysis', <>
+          {page(4 + extra, 'Shadow analysis', <>
             <h2>Shadow analysis</h2>
             <p className="lead">Where shadows fall on the longest and shortest days of the year, in the morning and the late afternoon.</p>
             <div className="rp-imgs">
@@ -213,11 +234,11 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
               <figure><figcaption><b>21 December</b> · 5:00 PM</figcaption><Img src={pics?.dec17} /></figure>
             </div>
             <div className="credit">{CREDIT}</div>
-            <div className="rp-note">The modules are shadow free for <b>{fmt(r.shadeFreePct, 1)}%</b> of the sampled sun hours through the year. Shadows come from obstructions and from other panel rows.</div>
+            <div className="rp-note">The modules are shadow free for <b>{fmt(r.shadeFreePct, 1)}%</b> of the sampled sun hours through the year. Shadows come from obstructions, other panel rows and neighbouring sheds.</div>
           </>)}
 
           {/* 5 maps */}
-          {page(5, 'Sunlight on the panels', <>
+          {page(5 + extra, 'Sunlight on the panels', <>
             <h2>Sunlight on the panels</h2>
             <p className="lead">How much sunlight each panel receives over the year, and how much of the time it is free of shadow.</p>
             <div className="rp-imgs">
@@ -236,7 +257,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
           </>)}
 
           {/* 6 losses */}
-          {page(6, 'Energy flow and losses', <>
+          {page(6 + extra, 'Energy flow and losses', <>
             <h2>Where the energy goes</h2>
             <p className="lead">From sunlight on the site to electricity delivered. Each step shows what remains and how much that step changed it.</p>
             <div className="rp-flow">
@@ -253,7 +274,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
             {elRows.map((l, i) => lossRow(l, i, maxE, 'var(--teal)'))}
             <div className="rp-contact">
               {co.logo ? <img src={co.logo} alt="" /> : <span className="mark" />}
-              <div><b>{co.name}</b><p>Questions about this report? {[co.email, co.phone].filter(Boolean).join(' · ') || 'Contact us.'}</p>
+              <div><b>{co.name}</b><p>Questions about this report? {[co.email, co.phone, co.address].filter(Boolean).join(' · ') || 'Contact us.'}</p>
                 {!share && !co.email && !co.phone && <p className="no-print small">Add your email and phone in Settings.</p>}</div>
             </div>
           </>)}

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import Shell, { setCompany } from '@/components/Shell';
 import Num from '@/components/Num';
+import { readLogo } from '@/components/CompanySetup';
 import { api } from '@/lib/client';
 import { BUILTIN_MODULES, DEFAULT_LOSSES, uid } from '@/lib/catalog';
 import type { Settings } from '@/lib/types';
@@ -28,15 +29,12 @@ export default function SettingsPage() {
   if (!s) return <Shell>{msg ? <div className="error">{msg.text}</div> : <p className="muted">Loading…</p>}</Shell>;
 
   const hasKey = !!(s as any).hasGoogleKey && !dropKey;
-  const co = (k: string, v: string) => setS({ ...s, company: { ...s.company, [k]: v } });
+  const co = (k: string, v: string) => setS((q) => q && { ...q, company: { ...q.company, [k]: v } });
   const logo = (file?: File) => {
     if (!file) return;
-    if (file.size > 500000) { setMsg({ ok: false, text: 'The logo file is too large. Use an image under 500 KB.' }); return; }
-    const fr = new FileReader();
-    fr.onload = () => co('logo', String(fr.result));
-    fr.readAsDataURL(file);
+    readLogo(file).then((v) => { co('logo', v); setMsg(null); }).catch((e) => setMsg({ ok: false, text: e.message }));
   };
-  const mod = (i: number, k: string, v: any) => setS({ ...s, customModules: s.customModules.map((m, j) => (j === i ? { ...m, [k]: v } : m)) });
+  const mod = (i: number, k: string, v: any) => setS((q) => q && { ...q, customModules: q.customModules.map((m, j) => (j === i ? { ...m, [k]: v } : m)) });
   async function save() {
     setBusy(true); setMsg(null);
     try { const r = await api('/api/settings', 'PUT', { ...s, removeGoogleKey: dropKey }); setS(r.settings); setCompany(r.settings.company); setDropKey(false); setMsg({ ok: true, text: 'Settings saved. Recalculate a design to apply changed loss values.' }); }
@@ -53,10 +51,11 @@ export default function SettingsPage() {
         <div className="field"><label>Company name</label><input className="input" value={s.company.name} onChange={(e) => co('name', e.target.value)} /></div>
         <div className="field"><label>Email</label><input className="input" value={s.company.email} onChange={(e) => co('email', e.target.value)} /></div>
         <div className="field"><label>Phone</label><input className="input" value={s.company.phone} onChange={(e) => co('phone', e.target.value)} /></div>
+        <div className="field"><label>Address</label><input className="input" value={s.company.address || ''} onChange={(e) => co('address', e.target.value)} /></div>
         <div className="field"><label>Logo</label>
           <div className="row">
             {s.company.logo && <img src={s.company.logo} alt="Logo" style={{ height: 40, maxWidth: 140, objectFit: 'contain', border: '1px solid var(--line)', borderRadius: 6, padding: 3 }} />}
-            <input type="file" accept="image/png,image/jpeg,image/svg+xml" onChange={(e) => logo(e.target.files?.[0])} />
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => logo(e.target.files?.[0])} />
             {s.company.logo && <button className="btn sm" onClick={() => co('logo', '')}>Remove</button>}
           </div>
         </div>
@@ -89,14 +88,14 @@ export default function SettingsPage() {
             {BUILTIN_MODULES.map((m) => <tr key={m.id}><td className="muted">{m.name} <span className="badge">built in</span></td><td className="muted">{m.watt}</td><td className="muted">{m.length}</td><td className="muted">{m.width}</td><td /></tr>)}
           </tbody>
         </table>
-        <div className="card-body muted small">Add the exact make and model you quote (name, watt and datasheet size) so the report shows it. If a module is removed while a design still uses it, that design falls back to the first module in the list.</div>
+        <div className="card-body muted small">Add the exact make and model you quote (name, watt and datasheet size) so the report shows it. A module that a design still uses cannot be removed.</div>
       </div>
 
       <div className="card"><div className="card-head">Generation calculation<button className="btn sm" onClick={() => setS({ ...s, losses: DEFAULT_LOSSES })}>Reset to defaults</button></div><div className="card-body" style={{ maxWidth: 720 }}>
         {LOSS_FIELDS.map(([k, label, help, min, max, step]) => (
           <div className="field" key={k} style={{ gridTemplateColumns: '240px 130px 1fr' }}>
             <label>{label}</label>
-            <Num className="input" value={s.losses[k]} min={min} max={max} step={step} onCommit={(v) => setS({ ...s, losses: { ...s.losses, [k]: v } })} />
+            <Num className="input" value={s.losses[k]} min={min} max={max} step={step} onCommit={(v) => setS((q) => q && { ...q, losses: { ...q.losses, [k]: v } })} />
             <span className="muted small">{help}</span>
           </div>
         ))}

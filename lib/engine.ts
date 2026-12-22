@@ -8,15 +8,19 @@ import { findModule } from './catalog';
 import { shedRoofY, shedUnder, shedNormal, blockSlots, blockYaw, designBounds, polyCentre, pointInPoly, rad, PANEL_THICK } from './geometry';
 import { tileXY, metresPerPixel } from './mercator';
 import { imageryInfo, forgetImagery } from './imageryInfo';
+import { ridersOf } from './sheds';
 
 export type Selection = { kind: 'block' | 'obstruction' | 'walkway' | 'shed' | 'keepout'; id: string } | null;
 export type DrawKind = 'shed' | 'keepout';
 export type ColorMode = 'normal' | 'access' | 'irradiance';
-export type Tool = 'select' | 'panels';
+export type Tool = 'select' | 'panels' | 'area'; // area: drag a box to select several items, a click adds or removes one
+type Item = NonNullable<Selection>;
+const sameItem = (a: Item, b: Item) => a.kind === b.kind && a.id === b.id;
 export type EngineEvents = {
   onSelect?: (s: Selection, add?: boolean) => void; // add = Ctrl / Cmd / Shift was held
-  onMove?: (s: NonNullable<Selection>, x: number, z: number) => void;
-  canMove?: (s: NonNullable<Selection>, x: number, z: number) => boolean; // asked during a drag: false = the item may not stand there
+  onMoveBy?: (items: NonNullable<Selection>[], dx: number, dz: number) => void; // one item or the whole selection was dragged this far
+  canMoveBy?: (items: NonNullable<Selection>[], dx: number, dz: number) => boolean; // asked during a drag: false = they may not stand there
+  onArea?: (box: { x0: number; z0: number; x1: number; z1: number }) => void; // a selection box was drawn, in metres
   onTogglePanel?: (blockId: string, key: string, action: 'remove' | 'add') => void;
   onHover?: (h: { action: 'remove' | 'add'; x: number; y: number } | null) => void;
   onAzimuth?: (deg: number) => void;
@@ -89,6 +93,34 @@ function fanGeometry() {
   return g;
 }
 
+// The round handle in the middle of a selected shed: four arrows on an orange disc.
+function moveTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#ff8a00'; g.strokeStyle = '#ffffff'; g.lineWidth = 7; g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.arc(64, 64, 58, 0, Math.PI * 2); g.fill(); g.stroke();
+  for (let i = 0; i < 4; i++) {
+    g.save(); g.translate(64, 64); g.rotate((i * Math.PI) / 2);
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -38); g.moveTo(-11, -27); g.lineTo(0, -38); g.lineTo(11, -27); g.stroke();
+    g.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+// A shed's name on a dark plate, shown beside the shed while editing.
+function labelTexture(text: string) {
+  const c = document.createElement('canvas'), font = '600 40px system-ui, "Segoe UI", sans-serif';
+  let g = c.getContext('2d')!; g.font = font;
+  const t = text.length > 28 ? `${text.slice(0, 27)}…` : text;
+  c.width = Math.ceil(g.measureText(t).width) + 44; c.height = 64;
+  g = c.getContext('2d')!; g.font = font; g.textBaseline = 'middle'; g.textAlign = 'center';
+  g.fillStyle = 'rgba(20,22,26,0.78)'; g.beginPath(); g.roundRect(0, 0, c.width, 64, 20); g.fill();
+  g.fillStyle = '#ffffff'; g.fillText(t, c.width / 2, 34);
+  const x = new THREE.CanvasTexture(c); x.colorSpace = THREE.SRGBColorSpace;
+  return x;
+}
+
 function ramp(stops: [number, number, number, number][], v: number, out: THREE.Color) {
   v = Math.max(0, Math.min(1, v));
   for (let i = 1; i < stops.length; i++) {
@@ -157,7 +189,13 @@ export class Engine {
   private pic: THREE.Group | null = null; // Google Solar API picture of the site
   private picInfo: { dark: boolean; credit: string; tilesCredit: string; warning: string; provider: string; zoom: number } | null = null;
   private picChoice: 'auto' | 'solar' | 'tiles' | undefined;
-  private drag: null | { sel: NonNullable<Selection>; obj: THREE.Object3D; ox: number; oz: number; gx: number; gz: number; gy: number; moved: boolean; placed: boolean } = null;
+  // items = what is dragged; objs = everything drawn that goes with it, with the place each had at the start; bx, bz = the
+  // place of the item under the pointer, so it lands on whole centimetres; dx, dz = how far it has come
+  private drag: null | { items: Item[]; objs: { o: THREE.Object3D; x: number; z: number }[]; bx: number; bz: number; gx: number; gz: number; gy: number; dx: number; dz: number; moved: boolean } = null;
+  private collapse: Item | null = null; // an item of a multi-selection was pressed: a plain click (no drag) selects it alone
+  private movers: THREE.Mesh[] = [];
+  private labels: THREE.Object3D[] = [];
+  private area: null | { x: number; y: number; el: HTMLDivElement } = null;
   private down: { x: number; y: number } | null = null;
   private handles: THREE.Mesh[] = [];
   private vdrag: null | { mesh: THREE.Mesh; y: number } = null;
@@ -196,6 +234,7 @@ export class Engine {
     dom.addEventListener('pointerdown', this.onDown, true);
     dom.addEventListener('pointermove', this.onMove);
     dom.addEventListener('pointerup', this.onUp);
+    dom.addEventListener('pointercancel', this.onCancel);
     dom.addEventListener('pointerleave', () => this.events.onHover?.(null));
     dom.addEventListener('dblclick', () => { if (this.draw) this.finishDraw(); });
     this.ro = new ResizeObserver(() => this.resize());
@@ -207,11 +246,26 @@ export class Engine {
       if (this.dirty) {
         this.dirty = false;
         if (this.shadowDirty) { this.shadowDirty = false; this.renderer.shadowMap.needsUpdate = true; }
+        this.sizeMarks();
         this.renderer.render(this.scene, this.camera);
       }
     };
     loop();
     this.ready = this.loadImagery();
+  }
+
+  // Names, move handles and corner dots keep their size on the screen at every zoom. px = wanted height or radius in
+  // pixels, most = the largest it may get in metres (so a handle never hides a small shed).
+  private sizeMarks() {
+    const h = Math.max(this.el.clientHeight, 1), at = new THREE.Vector3();
+    for (const o of [...this.labels, ...this.movers, ...this.handles]) {
+      const { px, most = Infinity, wide = 1 } = o.userData;
+      const metres = this.view === '2d' ? this.orthoSize / Math.max(this.ortho.zoom, 0.01) / h
+        : (2 * Math.tan(THREE.MathUtils.degToRad(this.persp.fov / 2)) * this.persp.position.distanceTo(o.getWorldPosition(at))) / h;
+      const k = Math.min(px * metres, most);
+      o.scale.set(k * wide, k, k);
+      o.updateMatrixWorld();
+    }
   }
 
   // ---------- imagery ----------
@@ -241,10 +295,13 @@ export class Engine {
       } else this.events.onImagery?.({ credit: this.credit, warning: info.warning || '', provider, zoom });
     } catch { /* keep default */ }
     if (this.disposed) return;
+    const want = this.opts.ground || { span: 200, x: 0, z: 0 };
+    // a site wider than 340 m gets the same number of tiles from a coarser zoom level, so all of it lies on the picture
+    const most = Math.ceil(340 / (256 * metresPerPixel(lat, zoom)));
+    while (want.span > 340 && zoom > 15 && Math.ceil(want.span / (256 * metresPerPixel(lat, zoom))) > most) zoom--;
     const mpp = metresPerPixel(lat, zoom);
     // Only the ground the layout needs is loaded: "span" metres across, centred x metres east and z metres south of the
     // site point (the middle of what is drawn). Every tile is a paid request.
-    const want = this.opts.ground || { span: 200, x: 0, z: 0 };
     const n = Math.max(3, Math.min(16, Math.ceil(want.span / (256 * mpp))));
     const t = tileXY(lat, lng, zoom);
     const x0 = Math.round(t.x + want.x / (256 * mpp) - n / 2), y0 = Math.round(t.y + want.z / (256 * mpp) - n / 2);
@@ -341,10 +398,11 @@ export class Engine {
   private clearContent() {
     this.content.traverse((o: any) => {
       if (o.geometry) o.geometry.dispose();
+      if (o.userData.ownMap) o.material.map?.dispose();
       if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m: any) => m.dispose());
     });
     this.content.clear();
-    this.pickables = []; this.outlines = []; this.ghosts = []; this.handles = [];
+    this.pickables = []; this.outlines = []; this.ghosts = []; this.handles = []; this.movers = []; this.labels = [];
   }
 
   private rebuild() {
@@ -432,13 +490,25 @@ export class Engine {
       return line;
     };
     const addHandles = (kind: DrawKind, id: string, pts: Pt[], y: Y) => {
-      if (!this.opts.interactive || this.selected?.kind !== kind || this.selected.id !== id) return;
+      if (!this.opts.interactive || this.also.length || this.selected?.kind !== kind || this.selected.id !== id) return;
       pts.forEach(([x, z], index) => {
-        const h = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), new THREE.MeshBasicMaterial({ color: '#ff8a00', depthTest: false }));
+        const h = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: '#ff8a00', depthTest: false }));
         h.position.set(x, y(x, z), z); h.renderOrder = 8;
-        h.userData.vertex = { kind, id, index };
+        h.userData = { vertex: { kind, id, index }, ref: { kind, id }, px: 6.5, most: 1.2 };
         this.content.add(h); this.handles.push(h);
       });
+    };
+    // a selected shed (or no-panel area) can be dragged by its outline or by this handle, which panels never cover
+    const addMover = (kind: DrawKind, id: string, pts: Pt[], y: Y) => {
+      const ref = { kind, id } as Item;
+      if (!this.opts.interactive || this.tool === 'panels' || !(this.also.length ? this.also.some((a) => sameItem(a, ref)) : this.selected && sameItem(this.selected, ref))) return;
+      const [cx, cz] = polyCentre(pts), xs = pts.map((q) => q[0]), zs = pts.map((q) => q[1]);
+      const most = Math.max(0.3, Math.min(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) * 0.2);
+      if (!this.textures.move) this.textures.move = moveTexture();
+      const h = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshBasicMaterial({ map: this.textures.move, transparent: true, depthTest: false }));
+      h.rotation.x = -Math.PI / 2; h.position.set(cx, y(cx, cz) + 0.3, cz); h.renderOrder = 8;
+      h.userData = { sel: ref, ref, px: 17, most };
+      this.content.add(h); this.movers.push(h);
     };
     for (const sh of d.sheds || []) {
       if (sh.points.length < 3) continue;
@@ -466,8 +536,18 @@ export class Engine {
       const corners = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(sh.points.flatMap(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, roofY(x, z) - 0.05, z)])),
         new THREE.LineBasicMaterial({ color: '#86909b' }));
+      line.userData.ref = corners.userData.ref = mesh.userData.sel;
       this.content.add(mesh, line, corners); this.pickables.push(mesh);
+      addMover('shed', sh.id, sh.points, roofY);
       addHandles('shed', sh.id, sh.points, roofY);
+      if (this.opts.interactive && d.sheds.length > 1) { // names, so the sheds can be told apart
+        const map = labelTexture(sh.name), pic = map.image as HTMLCanvasElement;
+        const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true }));
+        const zs = sh.points.map((q) => q[1]), [cx] = polyCentre(sh.points), z0 = Math.min(...zs);
+        tag.position.set(cx, roofY(cx, z0) + 0.4, z0); tag.center.set(0.5, -0.25); // stands just above the north edge
+        tag.renderOrder = 7; tag.userData = { ref: mesh.userData.sel, ownMap: true, px: 22, wide: pic.width / pic.height };
+        this.content.add(tag); this.labels.push(tag);
+      }
     }
     for (const k of d.keepouts || []) {
       if (k.points.length < 3) continue;
@@ -483,7 +563,9 @@ export class Engine {
       mesh.userData.locked = true;
       const line = loop(k.points, (x, z) => ky(x, z) + 0.02, '#e5484d');
       this.outlines.push({ line, kind: 'keepout', id: k.id });
+      line.userData.ref = mesh.userData.sel;
       this.content.add(mesh, line); this.pickables.push(mesh);
+      addMover('keepout', k.id, k.points, (x, z) => ky(x, z) + 0.02);
       addHandles('keepout', k.id, k.points, (x, z) => ky(x, z) + 0.02);
     }
 
@@ -537,6 +619,7 @@ export class Engine {
     };
     d.obstructions.forEach((o) => box(o, 'obstruction'));
     d.walkways.forEach((o) => box(o, 'walkway'));
+    if (this.drag) this.takeHold(); // drawn anew in the middle of a drag: hold on to the new objects
     this.applySelection();
     this.applySun();
     this.dirty = true; this.shadowDirty = true;
@@ -550,7 +633,13 @@ export class Engine {
     if (redo) this.rebuild(); else this.applySelection(); // corner handles belong to the selected outline
     this.dirty = true;
   }
-  setAlso(list: NonNullable<Selection>[]) { this.also = list; this.applySelection(); this.dirty = true; }
+  setAlso(list: NonNullable<Selection>[]) {
+    const sheds = (l: Item[]) => l.some((x) => x.kind === 'shed');
+    const redo = sheds(list) || sheds(this.also);
+    this.also = list;
+    if (redo) this.rebuild(); else this.applySelection(); // the move handles belong to the selected sheds
+    this.dirty = true;
+  }
   private applySelection() {
     for (const o of this.outlines) {
       const sel = (!!this.selected && this.selected.kind === o.kind && this.selected.id === o.id) || this.also.some((a) => a.kind === o.kind && a.id === o.id);
@@ -563,8 +652,9 @@ export class Engine {
   setTool(t: Tool) {
     this.tool = t;
     if (this.draw) this.cancelDraw();
+    if (this.design) this.rebuild();
     this.ghosts.forEach((g) => (g.visible = t === 'panels'));
-    this.renderer.domElement.style.cursor = 'default';
+    this.renderer.domElement.style.cursor = t === 'area' ? 'crosshair' : 'default';
     this.dirty = true;
   }
   setColorMode(m: ColorMode) { if (m !== this.colorMode) { this.colorMode = m; this.rebuild(); } }
@@ -678,10 +768,25 @@ export class Engine {
     const p = new THREE.Vector3();
     return this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -y), p) ? p : null;
   }
-  private rootOf(o: THREE.Object3D) {
-    let r = o;
-    while (r.parent && r.parent !== this.content) r = r.parent;
-    return r;
+  // Everything drawn that moves with the dragged items: a shed takes what stands on it along.
+  private takeHold() {
+    const dr = this.drag, d = this.design;
+    if (!dr || !d) return;
+    const on = ridersOf(d, dr.items.filter((i) => i.kind === 'shed').map((i) => i.id));
+    dr.objs = this.content.children.filter((o) => {
+      const ref = (o.userData.ref || o.userData.sel) as Item | undefined;
+      return !!ref && (on.has(ref.kind + ref.id) || dr.items.some((i) => sameItem(i, ref)));
+    }).map((o) => ({ o, x: o.position.x, z: o.position.z }));
+    this.shift();
+  }
+  private shift() {
+    const dr = this.drag!;
+    for (const q of dr.objs) { q.o.position.x = q.x + dr.dx; q.o.position.z = q.z + dr.dz; }
+    this.dirty = true; this.shadowDirty = true;
+  }
+  private placeOf(i: Item): { x: number; z: number } {
+    const d = this.design!, l: { id: string; x: number; z: number }[] = i.kind === 'block' ? d.blocks : i.kind === 'obstruction' ? d.obstructions : i.kind === 'walkway' ? d.walkways : [];
+    return l.find((o) => o.id === i.id) || { x: 0, z: 0 };
   }
 
   // ---------- drawing an outline by clicking its corners ----------
@@ -751,7 +856,16 @@ export class Engine {
     if (e.button !== 0) return;
     this.down = { x: e.clientX, y: e.clientY };
     if (this.draw) return;
-    if (!this.opts.interactive || this.tool !== 'select') return;
+    if (!this.opts.interactive || this.tool === 'panels') return;
+    if (this.view === '2d' && (this.tool === 'area' || e.shiftKey)) { // a selection box; a press without a drag counts as a click on the item
+      const r = this.el.getBoundingClientRect(), box = document.createElement('div');
+      box.className = 'area-box'; box.style.display = 'none';
+      this.el.appendChild(box);
+      this.area = { x: e.clientX - r.left, y: e.clientY - r.top, el: box };
+      this.controls.enabled = false;
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      return;
+    }
     if (this.handles.length) {
       this.ray.setFromCamera(this.ndc(e), this.camera);
       const hh = this.ray.intersectObjects(this.handles, false)[0];
@@ -762,22 +876,37 @@ export class Engine {
         return;
       }
     }
-    const hit = this.pick(e);
+    this.ray.setFromCamera(this.ndc(e), this.camera);
+    const mover = this.ray.intersectObjects(this.movers, false)[0];
+    const hit = mover || this.pick(e);
     const sel = hit?.object.userData.sel as NonNullable<Selection> | undefined;
     if (hit && sel) {
-      const add = e.ctrlKey || e.metaKey || e.shiftKey;
+      const add = this.tool === 'area' || e.ctrlKey || e.metaKey || e.shiftKey;
+      const group = this.also.length > 1 && this.also.some((a) => sameItem(a, sel));
+      const chosen = group || (!!this.selected && sameItem(this.selected, sel));
       // the drag is measured at the height where the item was grabbed, so on a roof it stays under the pointer in 3D too
       const gy = Math.max(hit.point.y, 0);
-      const gp = hit.object.userData.locked || add ? null : this.groundPoint(e, gy); // Ctrl+click only selects, it never drags
-      const obj = this.rootOf(hit.object);
+      // Ctrl+click only selects, it never drags. A shed is large: it can be dragged only once it is selected, so moving the map never moves a shed.
+      const gp = add || (hit.object.userData.locked && !chosen) ? null : this.groundPoint(e, gy);
       if (add) { this.controls.enabled = false; setTimeout(() => { if (!this.drag && !this.vdrag) this.controls.enabled = true; }, 0); }
       if (gp) {
-        this.drag = { sel, obj, ox: obj.position.x, oz: obj.position.z, gx: gp.x, gz: gp.z, gy, moved: false, placed: false };
+        const at = this.placeOf(sel);
+        this.drag = { items: group ? [...this.also] : [sel], objs: [], bx: at.x, bz: at.z, gx: gp.x, gz: gp.z, gy, dx: 0, dz: 0, moved: false };
         this.controls.enabled = false;
         this.renderer.domElement.setPointerCapture(e.pointerId);
       }
-      this.events.onSelect?.(sel, add);
+      // pressing an item of a multi-selection may be the start of dragging all of it: it is selected alone only on a plain click
+      if (group && !add) this.collapse = mover ? null : sel;
+      else if (add || !chosen) this.events.onSelect?.(sel, add);
     }
+  };
+  // The browser took the pointer away (for example a system gesture): everything goes back to where it was.
+  private onCancel = () => {
+    this.down = null; this.collapse = null;
+    if (this.drag) { this.drag.dx = this.drag.dz = 0; this.shift(); this.drag = null; }
+    if (this.vdrag) { this.vdrag = null; this.rebuild(); }
+    if (this.area) { this.area.el.remove(); this.area = null; }
+    this.controls.enabled = true;
   };
 
   private onMove = (e: PointerEvent) => {
@@ -801,6 +930,12 @@ export class Engine {
       }
       return;
     }
+    if (this.area) {
+      const r = this.el.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, a = this.area;
+      if (Math.hypot(x - a.x, y - a.y) < 4 && a.el.style.display === 'none') return;
+      Object.assign(a.el.style, { display: 'block', left: `${Math.min(x, a.x)}px`, top: `${Math.min(y, a.y)}px`, width: `${Math.abs(x - a.x)}px`, height: `${Math.abs(y - a.y)}px` });
+      return;
+    }
     if (this.draw) {
       const gp = this.groundPoint(e);
       this.draw.cursor = gp ? [gp.x, gp.z] : null;
@@ -812,24 +947,29 @@ export class Engine {
       if (!this.drag.moved && this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) < 4) return;
       const gp = this.groundPoint(e, this.drag.gy);
       if (!gp) return;
-      this.drag.moved = true;
+      const dr = this.drag, r = (v: number) => Math.round(v * 100) / 100, r3 = (v: number) => Math.round(v * 1000) / 1000;
+      if (!dr.moved) { dr.moved = true; this.takeHold(); }
       this.renderer.domElement.style.cursor = 'grabbing';
-      const dr = this.drag, o = dr.obj.position, r = (v: number) => Math.round(v * 100) / 100;
-      const nx = r(dr.ox + gp.x - dr.gx), nz = r(dr.oz + gp.z - dr.gz);
-      const ok = (x: number, z: number) => !this.events.canMove || this.events.canMove(dr.sel, x, z);
-      // a place the item may not stand on is skipped; it slides along the limit where it can
-      const to = ok(nx, nz) ? [nx, nz] : nx !== o.x && ok(nx, o.z) ? [nx, o.z] : nz !== o.z && ok(o.x, nz) ? [o.x, nz] : null;
-      if (to) { o.x = to[0]; o.z = to[1]; dr.placed = true; this.dirty = true; this.shadowDirty = true; }
+      const nx = r3(r(dr.bx + gp.x - dr.gx) - dr.bx), nz = r3(r(dr.bz + gp.z - dr.gz) - dr.bz);
+      const ok = (x: number, z: number) => !this.events.canMoveBy || this.events.canMoveBy(dr.items, x, z);
+      // a place the items may not stand on is skipped; they slide along the limit where they can
+      const to = ok(nx, nz) ? [nx, nz] : nx !== dr.dx && ok(nx, dr.dz) ? [nx, dr.dz] : nz !== dr.dz && ok(dr.dx, nz) ? [dr.dx, nz] : null;
+      if (to) { dr.dx = to[0]; dr.dz = to[1]; this.shift(); }
       return;
     }
     if (e.buttons) return;
+    if (this.tool === 'area') { this.renderer.domElement.style.cursor = 'crosshair'; return; }
+    if (this.movers.length) {
+      this.ray.setFromCamera(this.ndc(e), this.camera);
+      if (this.ray.intersectObjects([...this.handles, ...this.movers], false).length) { this.renderer.domElement.style.cursor = 'move'; return; }
+    }
     const hit = this.pick(e);
     if (this.tool === 'panels') {
       const action = hit?.object.userData.action as 'remove' | 'add' | undefined;
       this.renderer.domElement.style.cursor = action ? 'pointer' : 'default';
       this.events.onHover?.(action ? { action, x: e.clientX, y: e.clientY } : null);
     } else if (this.opts.interactive) {
-      this.renderer.domElement.style.cursor = hit?.object.userData.sel ? (hit.object.userData.locked ? 'pointer' : 'grab') : 'default';
+      this.renderer.domElement.style.cursor = hit?.object.userData.sel ? (hit.object.userData.locked && ![...this.also, this.selected].some((a) => a && sameItem(a, hit.object.userData.sel)) ? 'pointer' : 'grab') : 'default';
     }
   }
 
@@ -842,6 +982,19 @@ export class Engine {
       this.vdrag = null;
       this.controls.enabled = true;
       this.events.onVertexMove?.(u.kind, u.id, u.index, Math.round(v.mesh.position.x * 100) / 100, Math.round(v.mesh.position.z * 100) / 100);
+      return;
+    }
+    if (this.area) {
+      const a = this.area, r = this.el.getBoundingClientRect();
+      a.el.remove(); this.area = null;
+      this.controls.enabled = true;
+      if (click) {
+        const sel = this.pick(e)?.object.userData.sel as Item | undefined;
+        if (sel) this.events.onSelect?.(sel, true);
+        return;
+      }
+      const from = this.groundPoint({ clientX: a.x + r.left, clientY: a.y + r.top } as PointerEvent), to = this.groundPoint(e);
+      if (from && to) this.events.onArea?.({ x0: Math.min(from.x, to.x), x1: Math.max(from.x, to.x), z0: Math.min(from.z, to.z), z1: Math.max(from.z, to.z) });
       return;
     }
     if (this.draw) {
@@ -867,7 +1020,9 @@ export class Engine {
       this.drag = null;
       this.controls.enabled = true;
       this.renderer.domElement.style.cursor = 'grab';
-      if (d.moved && d.placed) this.events.onMove?.(d.sel, Math.round(d.obj.position.x * 100) / 100, Math.round(d.obj.position.z * 100) / 100);
+      const alone = this.collapse; this.collapse = null;
+      if (d.dx || d.dz) this.events.onMoveBy?.(d.items, d.dx, d.dz);
+      else if (alone && !d.moved) this.events.onSelect?.(alone);
       return;
     }
     if (!click || e.button !== 0) return;
@@ -884,13 +1039,14 @@ export class Engine {
   // Top-down picture of the whole layout, north up. Used for thumbnails and the report.
   snapshot(o: { size?: number; sun?: [number, number, number] | null; colorMode?: ColorMode; quality?: number } = {}): string {
     const size = o.size || 900;
-    const keep = { sun: this.sunDir, mode: this.colorMode, sel: this.selected, tool: this.tool };
-    this.selected = null;
+    const keep = { sun: this.sunDir, mode: this.colorMode, sel: this.selected, also: this.also, tool: this.tool };
+    this.selected = null; this.also = [];
     this.tool = 'select';
     if ((o.colorMode || 'normal') !== this.colorMode) { this.colorMode = o.colorMode || 'normal'; }
     this.sunDir = o.sun === undefined ? null : o.sun;
     this.rebuild();
     this.outlines.forEach((x) => (x.line.visible = false));
+    this.labels.forEach((x) => (x.visible = false));
     const b = designBounds(this.design || ({ blocks: [], obstructions: [], walkways: [] } as any), this.mods);
     const half = Math.max(b.size * 0.72 + 10, 28);
     const cam = new THREE.OrthographicCamera(-half, half, half, -half, 1, 3000);
@@ -906,7 +1062,7 @@ export class Engine {
     const url = this.renderer.domElement.toDataURL('image/jpeg', o.quality || 0.88);
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(Math.max(w, 10), Math.max(h, 10));
-    this.sunDir = keep.sun; this.colorMode = keep.mode; this.selected = keep.sel; this.tool = keep.tool;
+    this.sunDir = keep.sun; this.colorMode = keep.mode; this.selected = keep.sel; this.also = keep.also; this.tool = keep.tool;
     this.rebuild();
     this.ghosts.forEach((g) => (g.visible = this.tool === 'panels'));
     this.renderer.shadowMap.needsUpdate = true;

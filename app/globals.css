@@ -410,3 +410,29 @@ label.small { display: block; margin-bottom: .25rem; }
 .side { background: #f2f2f5; } .modal, .modal-head, .viewer-top, .report-bar { background: #fff; } .viewer-side { background: #fafafc; }
 .ed-top { background: var(--ed-panel); } .hint, .compass, .hover-tip { background: #1c1c1e; } .modal-back { background: rgba(0, 0, 0, .45); }
 .side, .modal, .modal-head, .modal-back, .viewer-top, .viewer-side, .ed-top, .hint, .compass, .hover-tip, .report-bar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* ---------- several items at once ---------- */
+.area-box { position: absolute; z-index: 4; border: 1.5px solid #ff8a00; background: rgba(255, 138, 0, .14); border-radius: 3px; pointer-events: none; }
+.linkish { border: 0; background: none; padding: 0; text-decoration: underline; cursor: pointer; color: inherit; }
+.picklist { max-height: 13rem; overflow: auto; margin-bottom: .5rem; }
+.picklist > div { display: flex; align-items: center; gap: .375rem; padding: .25rem 0; font-size: .8125rem; }
+.picklist span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picklist em { font-style: normal; color: var(--ed-muted); font-size: .75rem; }
+.picklist button { border: 0; background: rgba(255, 255, 255, .08); color: var(--ed-text); border-radius: 980px; padding: .1875rem .5rem; font-size: .6875rem; cursor: pointer; }
+.picklist button:hover { background: rgba(255, 255, 255, .18); }
+.clash { position: absolute; top: 4.5rem; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; flex-direction: column; gap: .5rem; width: min(27rem, calc(100% - 2rem)); padding: .875rem 1rem; border-radius: 14px; background: #3a1d1d; color: #fff; border: 1px solid rgba(255, 105, 97, .5); box-shadow: var(--shadow-3); font-size: .8125rem; }
+
+.company-head { display: flex; align-items: center; gap: 1.125rem; margin-bottom: 1.375rem; padding: 1rem 1.25rem; background: var(--card); border-radius: var(--r-l); box-shadow: var(--shadow-1); }
+.company-head img { height: 56px; max-width: 220px; object-fit: contain; }
+.company-head b { display: block; font-size: 1.125rem; }
+.company-head span { color: var(--muted); font-size: .8125rem; }
+.company-head .add-logo { display: grid; place-items: center; height: 56px; padding: 0 1rem; border: 1.5px dashed var(--line); border-radius: var(--r-m); color: var(--muted); font-size: .8125rem; }
+.logo-drop { position: relative; display: grid; place-items: center; min-height: 96px; padding: .75rem; border: 1.5px dashed var(--line); border-radius: var(--r-m); text-align: center; cursor: pointer; background: #fff; }
+.logo-drop:hover, .logo-drop:focus-within { border-color: var(--sun); }
+.logo-drop img { max-height: 72px; max-width: 100%; object-fit: contain; }
+.logo-drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.oops { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .75rem; padding: 2rem; text-align: center; }
+.oops h1 { font-size: 1.5rem; }
+
+/* month values stay readable where the average line runs behind them */
+.rp-chart .val { paint-order: stroke; stroke: #fff; stroke-width: 1.4px; stroke-linejoin: round; }

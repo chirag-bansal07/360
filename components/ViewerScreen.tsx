@@ -3,7 +3,7 @@ import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import { useDesign } from '@/lib/useDesign';
-import { api, fmt, fmt0, SHORT_MONTHS } from '@/lib/client';
+import { api, fmt, fmt0, SHORT_MONTHS, WINDOW_ID } from '@/lib/client';
 import { designTotals } from '@/lib/geometry';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
 import type { ColorMode } from '@/lib/engine';
@@ -24,6 +24,10 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
   const [changed, setChanged] = useState(0);
   const queue = useRef<Promise<any>>(Promise.resolve());
 
+  const latest = useRef(design), base = useRef('');
+  latest.current = design;
+  if (design && !base.current) base.current = design.updatedAt;
+
   const sun = useMemo(() => {
     if (!shade || !project || mode !== 'normal') return null;
     const n = dayOfYear(month, 21);
@@ -32,13 +36,15 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
 
   const events = useMemo(() => ({
     onTogglePanel: (bid: string, key: string, action: 'remove' | 'add') => {
-      setDesign((d) => {
-        if (!d) return d;
-        const blocks = d.blocks.map((b) => (b.id !== bid ? b : { ...b, removed: action === 'remove' ? [...b.removed.filter((k) => k !== key), key] : b.removed.filter((k) => k !== key) }));
-        queue.current = queue.current.then(() => api(`/api/designs/${id}`, 'PUT', { blocks })).then(() => setSaveErr('')).catch((e) => setSaveErr(e.message));
-        return { ...d, blocks };
-      });
-      setChanged((n) => n + 1);
+      const d = latest.current;
+      if (!d) return;
+      const blocks = d.blocks.map((b) => (b.id !== bid ? b : { ...b, removed: action === 'remove' ? [...b.removed.filter((k) => k !== key), key] : b.removed.filter((k) => k !== key) }));
+      latest.current = { ...d, blocks };
+      setDesign(latest.current);
+      // saves go out one after the other; "base" is the version the last one made, so a change from another window is never overwritten
+      queue.current = queue.current.then(() => api(`/api/designs/${id}`, 'PUT', { blocks, base: base.current, by: WINDOW_ID }))
+        .then((r) => { base.current = r.updatedAt; setSaveErr(''); setChanged((n) => n + 1); })
+        .catch((e) => setSaveErr(e.status === 409 ? 'this design was changed in another window. Reload the page to see the newer version, then make the change again.' : e.message));
     },
   }), [id, setDesign]);
 

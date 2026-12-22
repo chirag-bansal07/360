@@ -9,7 +9,9 @@ import { HOSTED } from './session';
 import { requireUserId } from './auth';
 import { ensureSchema, getAppSetting, setAppSetting, sql } from './pg';
 
-const DIR = path.join(process.cwd(), 'data');
+// SUNCRAFT_DATA points a test or demo run at its own folder, so it never touches the real projects
+export const DATA_DIR = process.env.SUNCRAFT_DATA || path.join(process.cwd(), 'data');
+const DIR = DATA_DIR;
 const FILE = path.join(DIR, 'db.json');
 const empty = (): Db => ({ nextNumber: 1001, projects: [], settings: DEFAULT_SETTINGS });
 
@@ -63,6 +65,33 @@ export async function writeDb(db: Db): Promise<void> {
   fs.renameSync(tmp, FILE);
 }
 
+// Reads the data, changes it and writes it back as one step. Two requests at the same time (two windows, or a calculation
+// that ends while a layout is being saved) can never undo each other's change: when the data was changed in between, "change"
+// runs again on the newer data. So "change" must only touch the data it is given. An error answer writes nothing.
+let line: Promise<unknown> = Promise.resolve();
+export async function updateDb(change: (db: Db) => Response | Promise<Response>): Promise<Response> {
+  if (!HOSTED) {
+    const run = line.then(async () => { const db = await readDb(), res = await change(db); if (res.ok) await writeDb(db); return res; });
+    line = run.catch(() => {});
+    return run;
+  }
+  const userId = await requireUserId();
+  await ensureSchema();
+  for (let i = 0; i < 6; i++) {
+    const rows = (await sql()`select data, updated_at::text as at from workspaces where user_id = ${userId}`) as any[];
+    const db = rows.length ? normalise(rows[0].data as Db) : empty();
+    const res = await change(db);
+    if (!res.ok) return res;
+    const data = JSON.stringify({ ...db, settings: { ...db.settings, googleMapsKey: '' } });
+    const done = (rows.length
+      ? await sql()`update workspaces set data = ${data}::jsonb, updated_at = clock_timestamp() where user_id = ${userId} and updated_at::text = ${rows[0].at} returning user_id`
+      : await sql()`insert into workspaces (user_id, data) values (${userId}, ${data}::jsonb) on conflict (user_id) do nothing returning user_id`) as any[];
+    if (done.length) return res;
+    await new Promise((r) => setTimeout(r, 40 + Math.random() * 120 * (i + 1)));
+  }
+  return fail('Other changes are being saved right now. Try again in a moment.', 503);
+}
+
 // Google Maps key for sharper imagery. Hosted: one key for the whole app, set by the admin. Local: in the settings file.
 export async function getGoogleKey(): Promise<string> {
   if (HOSTED) { await requireUserId(); return getAppSetting('googleMapsKey'); }
@@ -75,9 +104,7 @@ export async function getGoogleKeyOpen(): Promise<string> {
 }
 export async function setGoogleKey(value: string): Promise<void> {
   if (HOSTED) { await setAppSetting('googleMapsKey', value); return; }
-  const db = await readDb();
-  db.settings.googleMapsKey = value;
-  await writeDb(db);
+  await updateDb((db) => { db.settings.googleMapsKey = value; return json({}); });
 }
 
 export function findDesign(db: Db, designId: string): { project: Project; design: Design; index: number } | null {
@@ -100,9 +127,10 @@ function stamp(text: string): string {
   return (h >>> 0).toString(36) + text.length.toString(36);
 }
 // Settings as the signed-in screens receive them: no key, and the logo as an address.
-export function settingsOut<T extends { company: { logo: string } }>(s: T): T {
+export function settingsOut<T extends { company: { name: string; logo: string }; setupDone?: boolean }>(s: T): T {
   const logo = s.company.logo || '';
-  return { ...s, googleMapsKey: '', company: { ...s.company, logo: logo.startsWith('data:') ? LOGO + stamp(logo) : logo } };
+  const needsSetup = !s.setupDone && !logo && s.company.name === DEFAULT_SETTINGS.company.name;
+  return { ...s, googleMapsKey: '', needsSetup, company: { ...s.company, logo: logo.startsWith('data:') ? LOGO + stamp(logo) : logo } };
 }
 // A picture kept as a data address, sent as the picture itself.
 export function pictureResponse(dataUrl: string | undefined): Response {

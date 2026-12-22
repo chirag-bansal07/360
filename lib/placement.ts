@@ -1,18 +1,24 @@
 // Where panel sets, obstructions and walkways may stand: panel sets stay on their shed, and nothing overlaps.
 import type { Block, Design, ModuleSpec, Pt } from './types';
 import { findModule } from './catalog';
-import { blockLayout, blockSlots, blockYaw, boxPlan, pointInPoly, rad, toWorld } from './geometry';
+import { blockLayout, blockSlots, blockYaw, boxPlan, pointInPoly, polyCentre, rad, toWorld } from './geometry';
+import { shedYaw } from './sheds';
 
 export type Ref = { kind: string; id: string };
 export type Foot<P extends Ref = Ref> = { p: P; name: string; x: number; z: number; yaw: number; corners: Pt[] };
 const same = (a: Ref, b: Ref) => a.kind === b.kind && a.id === b.id;
 
-// Footprint of a panel set, obstruction or walkway on the plan: centre, turn and the four corners as drawn.
+// Footprint of a shed, panel set, obstruction or walkway on the plan: centre, turn and the corners as drawn.
 export function footprint<P extends Ref>(d: Design, mods: ModuleSpec[], p: P): Foot<P> | null {
   if (p.kind === 'block') {
     const b = d.blocks.find((q) => q.id === p.id); if (!b) return null;
     const L = blockLayout(b, findModule(mods, b.moduleId)), yaw = blockYaw(b.azimuth), hw = L.width / 2, hd = L.depth / 2;
     return { p, name: b.name, x: b.x, z: b.z, yaw, corners: [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, lz]) => toWorld(b.x, b.z, yaw, lx, lz)) };
+  }
+  if (p.kind === 'shed') {
+    const s = d.sheds.find((q) => q.id === p.id); if (!s) return null;
+    const [x, z] = polyCentre(s.points);
+    return { p, name: s.name, x, z, yaw: shedYaw(s), corners: s.points };
   }
   const o = (p.kind === 'obstruction' ? d.obstructions : p.kind === 'walkway' ? d.walkways : []).find((q) => q.id === p.id);
   return o ? { p, name: o.name, x: o.x, z: o.z, yaw: -rad(o.rotation), corners: boxPlan(d, o) } : null; // on a sloped roof the item is tipped with it

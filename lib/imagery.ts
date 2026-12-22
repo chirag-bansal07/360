@@ -80,7 +80,7 @@ export async function tileResponse(z: number, x: number, y: number, google: bool
       const res = await fetch(googleTileUrl(key, await googleSession(key), z, x, y), { signal: AbortSignal.timeout(20000) });
       if (!res.ok) return new Response('tile not available', { status: 404 });
       // the browser keeps a tile for as long as Google allows (a day at the time of writing), so a design opened again loads its picture at once
-      const age = Math.min(86400, Math.max(3600, Number(/max-age=(d+)/.exec(res.headers.get('cache-control') || '')?.[1]) || 3600));
+      const age = Math.min(86400, Math.max(3600, Number(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1]) || 3600));
       return new Response(new Uint8Array(await res.arrayBuffer()), { headers: { 'Content-Type': res.headers.get('content-type') || 'image/jpeg', 'Cache-Control': `private, max-age=${age}` } });
     } catch {
       return new Response('imagery not reachable', { status: 502 });

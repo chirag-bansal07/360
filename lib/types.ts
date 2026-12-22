@@ -67,6 +67,7 @@ export type Design = {
   name: string;
   createdAt: string;
   updatedAt: string;
+  savedBy?: string; // the browser window that saved last: tells a second window's change apart from one's own
   defaultModuleId: string;
   inverter: { name: string; kw: number; qty: number };
   structureName: string;
@@ -119,10 +120,12 @@ export type LossSettings = {
 };
 
 export type Settings = {
-  company: { name: string; email: string; phone: string; logo: string };
+  company: { name: string; email: string; phone: string; address?: string; logo: string };
   customModules: ModuleSpec[];
   losses: LossSettings;
   googleMapsKey: string; // optional, for sharper Google satellite imagery
+  setupDone?: boolean; // the company details were asked for once (filled in or left for later)
+  needsSetup?: boolean; // sent to the screens, never stored: a new login has not given its company details yet
 };
 
 export type Db = { nextNumber: number; projects: Project[]; settings: Settings };

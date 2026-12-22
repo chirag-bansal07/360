@@ -4,14 +4,17 @@ import { useRouter } from 'next/navigation';
 import LocationPicker from './LocationPicker';
 import { api } from '@/lib/client';
 import { parseLatLng } from '@/lib/maplink';
+import { layoutSheds } from '@/lib/sheds';
 
 export default function CreateProject({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [mode, setMode] = useState<'map' | 'shed'>('map'); // shed = no map: the project starts from typed shed dimensions
-  // the sheds of a no-map project stand in a row from west to east, "gap" metres apart
+  // the sheds of a no-map project stand in rows from west to east, "gap" metres apart
   const [sheds, setSheds] = useState([{ length: '40', width: '20', height: '6', tilt: '0', slopeAz: 180, setback: '0.3' }]);
   const [at, setAt] = useState(0); // the shed being edited
   const [gap, setGap] = useState('3');
+  const [perRow, setPerRow] = useState(''); // empty = all in one row
+  const inRow = Math.max(1, Math.min(20, Math.round(Number(perRow)) || sheds.length));
   const shed = sheds[Math.min(at, sheds.length - 1)];
   const sh = (k: string, v: string | number) => setSheds((l) => l.map((x, i) => (i === at ? { ...x, [k]: v } : x)));
   const addShed = () => { if (sheds.length >= 20) return; setSheds((l) => [...l, { ...l[l.length - 1] }]); setAt(sheds.length); };
@@ -73,13 +76,18 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
     const bad = sheds.findIndex((s) => !(Number(s.length) >= 1 && Number(s.length) <= 1000) || !(Number(s.width) >= 1 && Number(s.width) <= 1000));
     if (mode === 'map' && !pos) { setErr('Set the project location first: paste a Google Maps link and press Find, or click on the map.'); return; }
     if (mode === 'shed' && bad >= 0) { setAt(bad); setErr(`Enter the length and width of shed ${bad + 1} in metres.`); return; }
+    if (mode === 'shed') {
+      const off = sheds.findIndex((s) => [[s.height, 80], [s.tilt, 60], [s.setback, 10]].some(([v, max]) => String(v).trim() === '' || !(Number(v) >= 0 && Number(v) <= Number(max))));
+      if (off >= 0) { setAt(off); setErr(`Check shed ${off + 1}: roof height 0 to 80 m, roof tilt 0 to 60 degrees, edge margin 0 to 10 m.`); return; }
+      if (sheds.length > 1 && !(gap.trim() !== '' && Number(gap) >= 0 && Number(gap) <= 200)) { setErr('Enter a gap between the sheds from 0 to 200 m.'); return; }
+    }
     if (!f.name.trim()) { setErr('Enter a project name.'); return; }
     if (!f.clientName.trim()) { setErr('Enter the client name.'); return; }
     if (f.email && !/^\S+@\S+\.\S+$/.test(f.email)) { setErr('The email address does not look right.'); return; }
     setBusy('create'); setErr('');
     try {
       if (mode === 'shed') {
-        const r = await api('/api/projects', 'POST', { ...f, ...(pos || {}), noMap: true, gap: Number(gap), sheds: sheds.map((s) => ({ length: Number(s.length), width: Number(s.width), height: Number(s.height), tilt: Number(s.tilt), slopeAz: s.slopeAz, setback: Number(s.setback) })) });
+        const r = await api('/api/projects', 'POST', { ...f, ...(pos || {}), noMap: true, gap: Number(gap), perRow: inRow, sheds: sheds.map((s) => ({ length: Number(s.length), width: Number(s.width), height: Number(s.height), tilt: Number(s.tilt), slopeAz: s.slopeAz, setback: Number(s.setback) })) });
         router.push(`/designs/${r.project.designs[0].id}/edit`); // straight to the editor: the shed is already there
         return;
       }
@@ -141,20 +149,19 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
                   <svg className="shed-plan" viewBox="0 0 200 110" role="img" aria-label="Shed outline">
                     {(() => {
                       const dims = sheds.map((s) => ({ L: Math.max(Number(s.length) || 1, 1), W: Math.max(Number(s.width) || 1, 1) }));
-                      const G = sheds.length > 1 ? Math.max(Number(gap) || 0, 0) : 0, total = dims.reduce((s, d) => s + d.L, 0) + G * (dims.length - 1), deep = Math.max(...dims.map((d) => d.W));
-                      const k = Math.min(150 / total, 70 / deep);
-                      let x = 100 - (total * k) / 2;
-                      const one = dims.length === 1;
+                      const spots = layoutSheds(dims.map((d) => ({ length: d.L, width: d.W })), Math.max(Number(gap) || 0, 0), inRow), one = dims.length === 1; // the same places the server gives them
+                      const total = 2 * Math.max(...spots.map((q) => Math.max(q.x + q.length / 2, q.length / 2 - q.x))), deep = 2 * Math.max(...spots.map((q) => Math.max(q.z + q.width / 2, q.width / 2 - q.z)));
+                      const k = Math.min(150 / total, 74 / deep), rows = Math.ceil(dims.length / inRow);
                       return <>
-                        {dims.map((d, i) => {
-                          const w = d.L * k, h = d.W * k, x0 = x, y = 52 - h / 2; x += (d.L + G) * k;
+                        {spots.map((q, i) => {
+                          const w = q.length * k, h = q.width * k, x0 = 100 + q.x * k - w / 2, y = 52 + q.z * k - h / 2;
                           return <g key={i} onClick={() => setAt(i)} style={{ cursor: 'pointer' }}>
                             <rect x={x0} y={y} width={w} height={h} rx="2" fill={i === at ? 'rgba(240,140,0,.22)' : 'rgba(240,140,0,.08)'} stroke="var(--sun-d)" strokeWidth={i === at ? 1.8 : 1} />
-                            {!one && <text x={x0 + w / 2} y="55" textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--ink2)">{i + 1}</text>}
+                            {!one && <text x={x0 + w / 2} y={y + h / 2 + 3} textAnchor="middle" fontSize="9" fontWeight="700" fill="var(--ink2)">{i + 1}</text>}
                             {one && <text x={x0 - 5} y="54" textAnchor="end" fontSize="9" fill="var(--ink2)">{shed.width || 0} m</text>}
                           </g>;
                         })}
-                        <text x="100" y={52 + (deep * k) / 2 + 12} textAnchor="middle" fontSize="9" fill="var(--ink2)">{one ? `${shed.length || 0} m (east–west)` : `${dims.length} sheds in a row, west to east · ${Math.round(total * 10) / 10} m in all`}</text>
+                        <text x="100" y={52 + (deep * k) / 2 + 12} textAnchor="middle" fontSize="9" fill="var(--ink2)">{one ? `${shed.length || 0} m (east–west)` : `${dims.length} sheds in ${rows === 1 ? 'one row' : `${rows} rows`} · ${Math.round(total * 10) / 10} × ${Math.round(deep * 10) / 10} m in all`}</text>
                         <text x="192" y="12" textAnchor="end" fontSize="9" fontWeight="700" fill="var(--ink2)">N ↑</text>
                       </>;
                     })()}
@@ -171,6 +178,7 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
                   <div className="field"><label>Edge margin<br /><span className="muted small">kept free of panels, m</span></label><input className="input" type="number" min={0} step={0.05} value={shed.setback} onChange={(e) => sh('setback', e.target.value)} /></div>
                   {sheds.length > 1 && <>
                     <div className="field"><label>Gap between sheds<br /><span className="muted small">same for all, m</span></label><input className="input" type="number" min={0} step={0.5} value={gap} onChange={(e) => setGap(e.target.value)} /></div>
+                    <div className="field"><label>Sheds in each row<br /><span className="muted small">empty = all in one row</span></label><input className="input" type="number" min={1} max={20} step={1} placeholder={String(sheds.length)} value={perRow} onChange={(e) => setPerRow(e.target.value)} /></div>
                     <div className="field"><label>Shed {at + 1}</label><button className="btn" onClick={dropShed}>Remove this shed</button></div>
                   </>}
                   </div>

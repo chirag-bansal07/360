@@ -5,6 +5,7 @@ import { cookies } from 'next/headers';
 import { COOKIE, HOSTED, MAX_AGE, signSession, verifySession } from './session';
 import { allow, ensureSchema, forgetSession, sessionVersion, sql } from './pg';
 import { uid } from './catalog';
+import { InputError } from './validate';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
@@ -67,7 +68,9 @@ export function guard<H extends Handler>(handler: H): H {
       await requireUserId();
       return await handler(req, ctx);
     } catch (e) {
-      if (!(e instanceof AuthError)) throw e;
+      if (e instanceof SyntaxError) return Response.json({ error: 'The request could not be read.' }, { status: 400 });
+      if (e instanceof InputError) return Response.json({ error: e.message }, { status: 400 });
+      if (!(e instanceof AuthError)) { console.error(req.method, new URL(req.url).pathname, e); return Response.json({ error: 'Something went wrong on the server. Try again in a moment.' }, { status: 500 }); }
       try { (await cookies()).set(COOKIE, '', { httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 0 }); } catch { /* the answer below is enough */ }
       return Response.json({ error: 'Please sign in.' }, { status: 401 });
     }

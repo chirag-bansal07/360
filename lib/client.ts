@@ -1,4 +1,7 @@
 // Small helpers shared by the screens.
+
+// This browser window. A save says which window it came from, so a change made in another one is noticed.
+export const WINDOW_ID = Math.random().toString(36).slice(2, 12);
 export async function api<T = any>(url: string, method = 'GET', body?: any): Promise<T> {
   let res: Response;
   try {
@@ -8,7 +11,7 @@ export async function api<T = any>(url: string, method = 'GET', body?: any): Pro
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && typeof window !== 'undefined') { forgetAll(); window.location.href = '/login'; throw new Error('Please sign in again.'); }
-  if (!res.ok) throw new Error(data?.error || `Something went wrong (${res.status}).`);
+  if (!res.ok) throw Object.assign(new Error(data?.error || (res.status === 413 ? 'This is too large to save.' : `Something went wrong (${res.status}).`)), { status: res.status });
   if (method !== 'GET') { flying.clear(); gotAt.clear(); } // something changed: what was loaded before may be out of date
   return data as T;
 }
