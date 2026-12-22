@@ -303,7 +303,7 @@ if (want('share')) {
   await page.goto(`${BASE}/projects/${map.id}`); await page.locator('.design-card').first().waitFor(); await wait(600);
   await page.locator('.design-card').first().getByLabel(/Share the 3D/).click(); await page.locator('#share-url').waitFor();
   // the link as a customer sees it, not the address of this computer
-  await page.evaluate(() => { document.querySelector('#share-url').value = 'https://sunmount360.vercel.app/view/3f0c…'; document.querySelector('.modal .note')?.remove(); });
+  await page.evaluate(() => { document.querySelector('#share-url').value = 'https://suncraft3d.vercel.app/view/3f0c…'; document.querySelector('.modal .note')?.remove(); });
   await shot('share', [btn('Copy link'), [page.getByText('Send on WhatsApp'), page.getByText('Send by email')], btn('Turn off link')], modal);
 }
 if (want('settings') || want('losses')) {
