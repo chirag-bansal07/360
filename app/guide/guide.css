@@ -3,28 +3,46 @@
 .guide .g-bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 1rem; padding: .75rem 1.25rem; background: #fff; border-bottom: 1px solid var(--line); }
 .guide .g-bar span { flex: 1; }
 .guide .g-get { background: var(--ink); color: #fff; border-radius: 999px; padding: .45rem 1.1rem; font-weight: 600; }
-.guide .g-main { max-width: 56rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
 .guide p, .guide li, .guide dd, .guide td { text-wrap: pretty; }
 
+.guide .g-cover { background: #1d1d1f; color: #fff; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.guide .g-title { padding: clamp(2rem, 5vw, 4.5rem); display: flex; flex-direction: column; justify-content: center; }
 .guide .g-brand { display: flex; align-items: center; gap: .6rem; font-weight: 600; font-size: 1.125rem; }
-.guide .g-cover h1 { font-size: clamp(2.5rem, 7vw, 4rem); line-height: 1.05; letter-spacing: -.03em; margin: 1.5rem 0 .75rem; }
-.guide .g-cover > p { font-size: 1.1875rem; color: var(--ink2); max-width: 38rem; margin: 0 0 1.75rem; }
-.guide .g-cover img { width: 100%; height: auto; border-radius: var(--r-m); display: block; }
-.guide .g-cover .g-fine { font-size: .8125rem; color: var(--muted); margin: .75rem 0 0; }
+.guide .g-cover h1 { color: #fff; font-size: clamp(2.5rem, 6vw, 4.25rem); line-height: 1.05; letter-spacing: -.03em; margin: 2rem 0 1rem; }
+.guide .g-title > p { font-size: 1.1875rem; line-height: 1.5; color: #d6d6db; max-width: 30rem; margin: 0; }
+.guide .g-edition { margin-top: 2.25rem; font-weight: 600; } .guide .g-edition span { color: #b3b3ba; font-weight: 400; margin-left: .75rem; }
+.guide .g-cover img { width: 100%; height: 100%; max-height: 34rem; object-fit: cover; display: block; }
 
-.guide .g-toc { margin: 3rem 0; }
-.guide .g-toc h2 { font-size: 1.5rem; margin-bottom: .75rem; }
-.guide .g-toc ol { columns: 2; column-gap: 2.5rem; margin: 0; padding-left: 1.75rem; }
-.guide .g-toc li { padding: .25rem 0; break-inside: avoid; }
-.guide .g-toc li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
-.guide .g-toc a:hover { text-decoration: underline; }
+.guide .g-body { display: grid; grid-template-columns: 17rem minmax(0, 56rem); gap: 3.5rem; max-width: 80rem; margin: 0 auto; padding: 0 1.5rem 5rem; }
+.guide .g-side-nav { position: sticky; top: 3.75rem; align-self: start; max-height: calc(100vh - 3.75rem); overflow-y: auto; padding: 2rem 0; font-size: .875rem; }
+.guide .g-chapters, .guide .g-chapters ol { list-style: none; margin: 0; padding: 0; }
+.guide .g-chapters > li { margin-bottom: 1.125rem; }
+.guide .g-chapters a { display: flex; gap: .625rem; padding: .2rem 0; color: var(--ink2); } .guide .g-chapters b a { color: var(--ink); font-weight: 600; }
+.guide .g-chapters a:hover span { text-decoration: underline; }
+.guide .g-chapters i { font-style: normal; flex: none; width: 1.75rem; color: var(--muted); font-variant-numeric: tabular-nums; } .guide .g-chapters b i { color: #a85b00; }
+.guide .g-chapters em { display: none; }
+.guide .g-toc { padding-top: 2.5rem; } .guide .g-toc > h2, .guide .g-toc > .g-chapters { display: none; }
+.guide .g-about { border-radius: var(--r-m); background: #f5f5f7; padding: 1.125rem 1.375rem; } .guide .g-about h3 { font-size: 1rem; margin: 0 0 .375rem; } .guide .g-about p { margin: .35rem 0; max-width: 46rem; }
 
-.guide section { scroll-margin-top: 4rem; margin-top: 4rem; }
-.guide section > h2 { font-size: 1.875rem; letter-spacing: -.02em; line-height: 1.2; display: flex; gap: .75rem; }
-.guide section > h2 span { color: var(--sun-d); font-variant-numeric: tabular-nums; }
+.guide .g-chapter { scroll-margin-top: 3.5rem; margin-top: 4rem; }
+.guide .g-ch { font-size: 2.25rem; letter-spacing: -.025em; line-height: 1.15; display: flex; gap: 1rem; padding-bottom: 1rem; border-bottom: 2px solid var(--ink); margin: 0; }
+.guide .g-ch span { color: var(--sun-d); }
+.guide section { scroll-margin-top: 4rem; margin-top: 3rem; }
+.guide .g-h { font-size: 1.625rem; letter-spacing: -.015em; line-height: 1.2; display: flex; gap: .75rem; margin: 0; }
+.guide .g-h span { color: #a85b00; font-variant-numeric: tabular-nums; }
 .guide .g-lead { font-size: 1.125rem; color: var(--ink2); margin: .5rem 0 1.25rem; max-width: 44rem; }
-.guide section > h3 { font-size: 1.25rem; margin: 2.25rem 0 .75rem; }
+.guide section > h4 { font-size: 1.1875rem; font-weight: 600; margin: 2.25rem 0 .75rem; }
 .guide section > p { max-width: 44rem; margin: 1rem 0; }
+.guide .g-end { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
+
+/* the job in five stages */
+.guide .g-flow { list-style: none; margin: 1.5rem 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; counter-reset: f; }
+.guide .g-flow li { counter-increment: f; background: #f5f5f7; padding: .875rem .75rem .875rem 1.5rem; clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%, 12px 50%); font-size: .8125rem; line-height: 1.35; }
+.guide .g-flow li:first-child { clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 50%, calc(100% - 12px) 100%, 0 100%); padding-left: 1rem; }
+.guide .g-flow b { display: block; font-size: .9375rem; margin-bottom: .125rem; } .guide .g-flow b::before { content: counter(f) ' '; color: #a85b00; } .guide .g-flow span { color: var(--ink2); }
+.guide .g-checks { list-style: none; margin: 1.25rem 0; padding: 0; max-width: 46rem; }
+.guide .g-checks li { position: relative; padding: .6rem 0 .6rem 2rem; border-bottom: 1px solid var(--line); break-inside: avoid; }
+.guide .g-checks i { position: absolute; left: 0; top: .75rem; width: 1rem; height: 1rem; border: 1.5px solid #6e6e73; border-radius: 3px; }
 .guide .g-steps, .guide .g-list { max-width: 44rem; margin: 1rem 0; padding-left: 1.5rem; }
 .guide .g-steps li, .guide .g-list li { margin: .45rem 0; padding-left: .25rem; }
 .guide .g-steps li::marker { font-weight: 600; color: var(--sun-d); }
@@ -32,14 +50,14 @@
 .guide .g-shot { margin: 1.5rem 0 2rem; }
 .guide .g-pic { position: relative; border: 1px solid var(--line); border-radius: 6px; }
 .guide .g-pic img { display: block; width: 100%; height: auto; border-radius: 5px; }
-.guide .g-box { position: absolute; border: 2px solid #e8590c; border-radius: 5px; }
+.guide .g-box { position: absolute; outline: 2px solid #d9480f; outline-offset: 1px; border-radius: 4px; }
 .guide .g-box i, .guide .g-notes i { font-style: normal; font-weight: 700; font-size: .8125rem; line-height: 1; width: 1.375rem; height: 1.375rem; border-radius: 50%; background: #c2410c; color: #fff; display: grid; place-items: center; flex: none; font-variant-numeric: tabular-nums; }
 .guide .g-box i { position: absolute; box-shadow: 0 0 0 2px #fff; }
-.guide .g-box i.tl { left: -.7rem; top: -.7rem; } .guide .g-box i.tr { right: -.7rem; top: -.7rem; }
-.guide .g-box i.bl { left: -.7rem; bottom: -.7rem; } .guide .g-box i.br { right: -.7rem; bottom: -.7rem; }
-.guide .g-box i.l { left: -.7rem; top: calc(50% - .69rem); } .guide .g-box i.r { right: -.7rem; top: calc(50% - .69rem); }
-.guide .g-box i.edge { left: -2px; } /* at the picture's edge the number stays inside it */
-.guide .g-cap { font-weight: 600; margin: .875rem 0 .5rem; }
+.guide .g-box i.b { top: calc(100% + 4px); left: 50%; transform: translateX(-50%); }
+/* the number stands beside its frame, so it never covers the words it points at */
+.guide .g-box i.tl, .guide .g-box i.l, .guide .g-box i.bl { right: calc(100% + 4px); } .guide .g-box i.tr, .guide .g-box i.r, .guide .g-box i.br { left: calc(100% + 4px); }
+.guide .g-box i.tl, .guide .g-box i.tr { top: -3px; } .guide .g-box i.bl, .guide .g-box i.br { bottom: -3px; } .guide .g-box i.l, .guide .g-box i.r { top: calc(50% - .69rem); }
+.guide .g-cap { font-weight: 600; margin: .875rem 0 .5rem; } .guide .g-cap span { color: #a85b00; margin-right: .625rem; }
 .guide .g-notes { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 2rem; }
 .guide .g-notes li { display: flex; gap: .625rem; break-inside: avoid; padding: .3rem 0; font-size: .9375rem; }
 .guide .g-shot.g-side { display: grid; grid-template-columns: minmax(0, 20rem) 1fr; gap: 2rem; align-items: start; }
@@ -51,35 +69,54 @@
 .guide .g-note.tip { background: #eef6f0; } .guide .g-note.tip > b { color: #1f6b35; }
 .guide .g-scroll { overflow-x: auto; margin: 1.25rem 0; }
 .guide .g-table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
-.guide .g-table th { text-align: left; font-weight: 600; border-bottom: 2px solid var(--ink); padding: .5rem .75rem .5rem 0; }
-.guide .g-table td { border-bottom: 1px solid var(--line); padding: .5rem .75rem .5rem 0; vertical-align: top; }
+.guide .g-table th { text-align: left; background: #f5f5f7; font-weight: 600; border-bottom: 2px solid var(--ink); padding: .5rem .75rem; }
+.guide .g-table td { border-bottom: 1px solid var(--line); padding: .5rem .75rem; vertical-align: top; }
 .guide .g-table td:first-child { font-weight: 600; }
 .guide .g-faq { margin: 0; } .guide .g-faq > div { padding: .75rem 0; border-bottom: 1px solid var(--line); break-inside: avoid; }
 .guide .g-faq dt { font-weight: 600; } .guide .g-faq dd { margin: .2rem 0 0; color: var(--ink2); max-width: 46rem; }
 
+@media (max-width: 1080px) {
+  .guide .g-body { display: block; } .guide .g-side-nav { display: none; }
+  .guide .g-toc > h2, .guide .g-toc > .g-chapters { display: block; } .guide .g-toc h2 { font-size: 1.5rem; margin: 0 0 1rem; }
+}
 @media (max-width: 720px) {
-  .guide .g-notes, .guide .g-toc ol { columns: 1; }
+  .guide .g-cover { grid-template-columns: 1fr; } .guide .g-cover img { max-height: 16rem; }
+  .guide .g-flow { grid-template-columns: 1fr; } .guide .g-flow li, .guide .g-flow li:first-child { clip-path: none; padding: .625rem .875rem; border-radius: 6px; }
+  .guide .g-notes { columns: 1; }
   .guide .g-shot.g-side { grid-template-columns: 1fr; gap: .75rem; }
-  .guide .g-box i { width: 1.125rem; height: 1.125rem; font-size: .6875rem; }
+  .guide .g-box i { width: 1rem; height: 1rem; font-size: .625rem; } .guide .g-box i.l, .guide .g-box i.r { top: calc(50% - .5rem); }
 }
 
-/* page margins and page numbers are set by scripts/guide/pdf.mjs, and by the person when printing from the browser */
+/* Page margins, running heads and page numbers are set by scripts/guide/pdf.mjs, which also fills in the pages of the contents. */
 @media print {
-  .guide { font-size: 10pt; line-height: 1.42; }
-  .guide .g-main { max-width: none; padding: 0; }
-  .guide .g-cover { break-after: page; } .guide .g-cover h1 { font-size: 40pt; margin-top: 22mm; } .guide .g-cover > p { font-size: 13pt; }
-  .guide .g-cover .g-fine { font-size: 8.5pt; }
-  .guide .g-toc { margin: 0; break-after: page; } .guide .g-toc ol { columns: 1; font-size: 11.5pt; } .guide .g-toc li { padding: 1.2mm 0; }
-  .guide section { margin-top: 11mm; } .guide .g-toc + section { margin-top: 0; }
+  .guide { font-size: 10pt; line-height: 1.45; }
+  .guide .g-cover { page: cover; display: block; width: 210mm; height: 296.8mm; position: relative; overflow: hidden; break-after: page; print-color-adjust: exact; }
+  .guide .g-title { height: 138mm; padding: 20mm 18mm 12mm; box-sizing: border-box; justify-content: flex-start; }
+  .guide .g-cover h1 { font-size: 50pt; margin: 22mm 0 5mm; } .guide .g-title > p { font-size: 13pt; max-width: 130mm; } .guide .g-edition { margin-top: auto; font-size: 10.5pt; }
+  .guide .g-cover img { height: 159mm; max-height: none; object-position: 50% 100%; }
+  .guide .g-body { display: block; max-width: none; padding: 0; }
+  .guide .g-toc { page: front; padding: 0; break-after: page; } .guide .g-toc > h2, .guide .g-toc > .g-chapters { display: block; } .guide .g-toc > h2 { font-size: 24pt; margin: 0 0 4mm; }
+  .guide .g-toc .g-chapters > li { margin-bottom: 2.8mm; break-inside: avoid; } .guide .g-toc .g-chapters a { padding: .3mm 0; } .guide .g-toc .g-chapters i { width: 9mm; }
+  .guide .g-toc .g-chapters b { display: block; border-bottom: 1px solid var(--line); margin-bottom: .8mm; }
+  .guide .g-chapters span { flex: 1; } .guide .g-chapters em { display: block; font-style: normal; font-variant-numeric: tabular-nums; min-width: 8mm; text-align: right; }
+  .guide .g-about { margin-top: 5mm; padding: 3mm 4.5mm; font-size: 9pt; break-inside: avoid; } .guide .g-about h3 { font-size: 11pt; } .guide .g-about p { margin: .6mm 0; max-width: none; }
+  .guide .g-chapter { margin: 0; break-before: page; }
+  .guide .ch1 { page: ch1; } .guide .ch2 { page: ch2; } .guide .ch3 { page: ch3; } .guide .ch4 { page: ch4; } .guide .ch5 { page: ch5; }
+  .guide .g-ch { font-size: 25pt; padding-bottom: 3.5mm; }
+  .guide section { margin-top: 10mm; } .guide .g-ch + section { margin-top: 7mm; }
+  .guide .g-h { font-size: 16pt; } .guide .g-lead { font-size: 11pt; margin: 1.5mm 0 4mm; } .guide section > h4 { font-size: 12pt; margin: 6mm 0 2mm; }
   .guide section > p, .guide .g-steps, .guide .g-list { orphans: 3; widows: 3; }
-  .guide section > h2 { font-size: 20pt; } .guide .g-lead { font-size: 11.5pt; margin-bottom: 4mm; } .guide section > h3 { font-size: 13pt; margin: 6mm 0 2mm; }
-  .guide h2, .guide h3, .guide .g-lead { break-after: avoid; }
-  .guide .g-lead, .guide .g-table { break-inside: avoid; }
-  .guide .g-shot { break-inside: avoid; margin: 1mm 0 5mm; padding-top: 3mm; } /* the padding keeps the top numbers on the same page as the picture */
-  .guide .g-pic { max-width: calc(98mm * var(--ratio)); }
-  .guide .g-shot.g-side { grid-template-columns: calc(196mm * var(--ratio)) 1fr; gap: 7mm; } .guide .g-side .g-pic { max-width: none; }
+  .guide h2, .guide h3, .guide h4, .guide .g-lead { break-after: avoid; }
+  .guide .g-lead, .guide .g-table, .guide .g-flow { break-inside: avoid; }
+  .guide .g-flow li { font-size: 8.5pt; } .guide .g-flow b { font-size: 10pt; }
+  .guide .g-shot { break-inside: avoid; margin: 1mm 0 5mm; padding-top: 2mm; }
+  .guide .g-pic { max-width: calc(var(--tall) * var(--ratio)); margin-left: 6.4mm; } /* room for the numbers, and in line with the notes */
+  .guide .g-cap { margin: 2.5mm 0 1.5mm 6.4mm; } .guide .g-side .g-cap { margin-left: 0; }
+  .guide .g-shot.g-side { grid-template-columns: calc(190mm * var(--ratio)) 1fr; gap: 9mm; padding-left: 6.4mm; } .guide .g-side .g-pic { max-width: none; margin-left: 0; }
   .guide .g-list li, .guide .g-steps li { break-inside: avoid; } .guide .g-scroll { overflow: visible; }
   .guide .g-notes li, .guide .g-table { font-size: 9.5pt; } .guide .g-notes li { padding: .8mm 0; }
   .guide .g-table tr { break-inside: avoid; }
-  .guide .g-box { border-width: 1.5px; } .guide .g-box i, .guide .g-notes i { width: 5mm; height: 5mm; font-size: 8.5pt; }
+  .guide .g-box { outline-width: 1.5px; } .guide .g-box i, .guide .g-notes i { width: 4.4mm; height: 4.4mm; font-size: 8pt; }
+  .guide .g-box i { box-shadow: 0 0 0 1px #fff; } .guide .g-box i.l, .guide .g-box i.r { top: calc(50% - 2.2mm); }
+  .guide .g-end { margin-top: 10mm; font-size: 8.5pt; }
 }

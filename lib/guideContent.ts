@@ -5,20 +5,38 @@ export type Part =
   | { kind: 'text'; text: string }
   | { kind: 'head'; text: string }
   | { kind: 'steps'; items: string[] }
+  | { kind: 'flow'; items: Note[] } // the whole job as a row of stages
+  | { kind: 'checks'; items: string[] } // a list to tick off
   | { kind: 'list'; items: string[] }
-  | { kind: 'shot'; id: string; caption: string; notes: Note[]; side?: boolean } // side = a tall, narrow picture with its comments beside it
+  | { kind: 'shot'; id: string; caption: string; notes: Note[]; side?: boolean; tall?: number } // side = a tall, narrow picture with its comments beside it; tall = most height on paper, in mm
   | { kind: 'important' | 'tip'; title: string; text: string }
   | { kind: 'table'; head: string[]; rows: string[][] }
   | { kind: 'faq'; items: { q: string; a: string }[] };
 export type Section = { id: string; title: string; lead: string; parts: Part[] };
+
+// Shown on the cover. Raise the edition when the guide is published again with changes.
+export const EDITION = { number: 'Edition 1.1', date: 'December 2026' };
+
+// The chapters, and the sections in each, in reading order.
+export const CHAPTERS: { title: string; ids: string[] }[] = [
+  { title: 'Getting started', ids: ['start', 'signin', 'company', 'dashboard'] },
+  { title: 'Designing the plant', ids: ['create', 'editor', 'sheds', 'several', 'keepout', 'panels', 'extras', 'saving'] },
+  { title: 'Checking the result', ids: ['sun', 'generation', 'view'] },
+  { title: 'Reports and sharing', ids: ['check', 'report', 'share'] },
+  { title: 'Reference', ids: ['settings', 'accuracy', 'privacy', 'keys', 'glossary', 'faq'] },
+];
 
 // **words** are shown in bold: they are always the exact words on the screen.
 export const SECTIONS: Section[] = [
   {
     id: 'start', title: 'Quick start', lead: 'From an empty screen to a finished report. Each step is explained in full later in this guide.',
     parts: [
+      { kind: 'flow', items: [
+        { t: 'Project', d: 'Find the site or type the shed sizes' }, { t: 'Sheds', d: 'Draw every roof' }, { t: 'Panels', d: 'Add sets, obstructions, walkways' },
+        { t: 'Generation', d: 'Calculate the yearly units' }, { t: 'Report', d: 'Download the PDF or share a link' },
+      ] },
       { kind: 'steps', items: [
-        'Sign in, and enter your company name and logo when you are asked.',
+        'Sign in, choose your own password, and enter your company name and logo.',
         'Press **+ Create new project**. Find the site on the map, or type the shed dimensions.',
         'Open the design in the editor and press **Draw shed**. Add every shed on the site.',
         'Select a shed, press **Add panel set**, and enter rows, columns and gaps.',
@@ -32,12 +50,18 @@ export const SECTIONS: Section[] = [
   {
     id: 'signin', title: 'Signing in', lead: 'Every company has its own login. Your projects are visible only to that login.',
     parts: [
-      { kind: 'shot', id: 'signin', caption: 'The sign-in page', notes: [
+      { kind: 'shot', id: 'signin', tall: 76, caption: 'The sign-in page', notes: [
         { t: 'Email or login ID', d: 'The login you were given.' },
         { t: 'Password', d: 'Capital and small letters matter.' },
         { t: 'Sign in', d: 'You stay signed in on this computer for 14 days, or until you sign out.' },
       ] },
-      { kind: 'important', title: 'Choose your own password first', text: 'You are given a login and a first password. The first time you sign in, SunCraft3D asks for a new password: at least 10 characters, with letters and numbers. Nothing else opens until you have chosen it. You can change it again in **Settings**.' },
+      { kind: 'head', text: 'The first time you sign in' },
+      { kind: 'text', text: 'You are given a login and a first password. The first password works only until you replace it, and nothing else opens before that.' },
+      { kind: 'shot', id: 'password', tall: 54, caption: 'Choosing your own password', notes: [
+        { t: 'New password', d: 'At least 10 characters, with letters and numbers.' },
+        { t: 'New password again', d: 'Type the same password once more.' },
+        { t: 'Save and continue', d: 'Your company details come next.' },
+      ] },
       { kind: 'important', title: 'Eight wrong passwords pause the account', text: 'After eight wrong attempts in a row, signing in is paused for 15 minutes. **Sign out**, at the bottom of the menu, signs you out on every device at once. Use it on a shared computer.' },
     ],
   },
@@ -120,13 +144,13 @@ export const SECTIONS: Section[] = [
   {
     id: 'sheds', title: 'Drawing a shed', lead: 'A shed is the outline of one roof. Panels are placed on sheds, so draw these first.',
     parts: [
-      { kind: 'shot', id: 'draw', caption: 'The three ways to add a shed', notes: [
+      { kind: 'shot', id: 'draw', tall: 76, caption: 'The three ways to add a shed', notes: [
         { t: 'Draw shed', d: 'Opens the three ways to add a shed.' },
         { t: 'Rectangle', d: 'Three clicks: two corners along one edge, then the far side.' },
         { t: 'Corner by corner', d: 'For any other shape. Click every corner, then click the first one again or press Enter.' },
         { t: 'By dimensions', d: 'Type length, width, rotation and height in metres.' },
       ] },
-      { kind: 'shot', id: 'measure', caption: 'Drawing a rectangle over a roof', notes: [
+      { kind: 'shot', id: 'measure', tall: 70, caption: 'Drawing a rectangle over a roof', notes: [
         { t: 'Outline', d: 'Follows the pointer until you click the far side of the roof.' },
         { t: 'Live measurement', d: 'Shows the length of each side and the area while you draw.' },
       ] },
@@ -281,7 +305,22 @@ export const SECTIONS: Section[] = [
         { t: 'Sun path simulation', d: 'Choose the date and time, or press one of the quick views.' },
         { t: 'Solar access and irradiance', d: 'Colour the panels by how free of shade they are, or by how much sunlight they get. Calculate generation first.' },
       ] },
-      { kind: 'shot', id: 'access', caption: 'Solar access map: green panels are free of shadow, red panels are shaded most', notes: [] },
+      { kind: 'shot', id: 'access', tall: 66, caption: 'Solar access map: green panels are free of shadow, red panels are shaded most', notes: [] },
+    ],
+  },
+  {
+    id: 'check', title: 'Before you send a report', lead: 'Two minutes with this list prevent most corrections later.',
+    parts: [
+      { kind: 'checks', items: [
+        'The number of modules and the kWp are the ones you intend to quote.',
+        'The module and the inverter are the make and size you will supply.',
+        'Shed lengths and heights match the measurements taken on site.',
+        'Skylights, fans, neighbouring buildings and trees are in the layout with their real heights.',
+        'The DC:AC ratio shows no warning.',
+        'You pressed **Recalculate** after the last change.',
+        'Project name, client name and display address are spelled correctly.',
+        'Your logo and contact details are on the cover.',
+      ] },
     ],
   },
   {
@@ -299,7 +338,7 @@ export const SECTIONS: Section[] = [
         { t: 'Download PDF', d: 'Saves the report as a file. It is also kept in the list on the project page.' },
         { t: 'Your logo', d: 'On the cover and at the top of every page.' },
       ] },
-      { kind: 'shot', id: 'schedule', caption: 'The shed schedule: one line for every shed', notes: [] },
+      { kind: 'shot', id: 'schedule', tall: 70, caption: 'The shed schedule: one line for every shed', notes: [] },
       { kind: 'list', items: [
         '**Cover**: the layout, capacity, number of modules and yearly generation.',
         '**System summary**: the main figures and the list of equipment.',
@@ -315,7 +354,7 @@ export const SECTIONS: Section[] = [
   {
     id: 'share', title: 'Sharing with your customer', lead: 'Send a link. Your customer does not need an account.',
     parts: [
-      { kind: 'shot', id: 'share', caption: 'Sharing the 3D model', notes: [
+      { kind: 'shot', id: 'share', tall: 62, caption: 'Sharing the 3D model', notes: [
         { t: 'Copy link', d: 'Paste it into any message.' },
         { t: 'WhatsApp and email', d: 'Open a message with the link already in it.' },
         { t: 'Turn off link', d: 'The link stops working for everyone. Sharing again makes a new link.' },
@@ -338,10 +377,11 @@ export const SECTIONS: Section[] = [
         { t: 'Add your own module', d: 'Enter the exact name, watts and size from the datasheet. It can then be chosen in the editor and is named in the report.' },
         { t: 'Save settings', d: 'Nothing on this page is stored until you press this.' },
       ] },
-      { kind: 'shot', id: 'losses', caption: 'Generation calculation', notes: [
+      { kind: 'shot', id: 'losses', tall: 84, caption: 'Generation calculation', notes: [
         { t: 'Loss values', d: 'Dust, wiring, inverter efficiency, temperature and more. The values already there are common starting points.' },
         { t: 'Reset to defaults', d: 'Puts the original loss values back.' },
       ] },
+      { kind: 'text', text: '**Password**, further down the same page, changes your password. Every other device is then signed out.' },
       { kind: 'important', title: 'New loss values need a new calculation', text: 'Designs you have already calculated keep their old figures until you press **Recalculate** in each one.' },
     ],
   },
@@ -387,6 +427,26 @@ export const SECTIONS: Section[] = [
         ['Backspace', 'Take back the last corner while drawing'],
       ] },
       { kind: 'text', text: 'On a Mac, use **Cmd** in place of Ctrl.' },
+    ],
+  },
+  {
+    id: 'glossary', title: 'Glossary', lead: 'The technical words used in SunCraft3D and in the report.',
+    parts: [
+      { kind: 'table', head: ['Term', 'Meaning'], rows: [
+        ['AC capacity', 'The total rated output of the inverters, in kW.'],
+        ['Azimuth', 'A compass direction in degrees: 0 is north, 90 east, 180 south, 270 west.'],
+        ['DC capacity (kWp)', 'The total rated power of the modules under test conditions.'],
+        ['DC:AC ratio', 'DC capacity divided by AC capacity.'],
+        ['Edge margin', 'A strip along the roof edge that is kept free of panels.'],
+        ['Inverter clipping', 'Energy lost when the panels could give more than the inverter can deliver.'],
+        ['Irradiance', 'The sunlight energy that reaches a surface. Reports give it in kWh per m².'],
+        ['Module', 'One solar panel.'],
+        ['Obstruction', 'Anything on or near the roof that blocks panels or throws a shadow.'],
+        ['Panel set', 'A block of panels in rows and columns, placed and moved as one.'],
+        ['Solar access', 'How much of the time a panel is free of shadow.'],
+        ['Tilt', 'The slope of a roof or panel, in degrees from level.'],
+        ['Unit', 'One kilowatt-hour (kWh) of electricity.'],
+      ] },
     ],
   },
   {

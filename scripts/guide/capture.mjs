@@ -168,6 +168,14 @@ const { map, row } = await seed();
 if (only.has('seed')) { await browser.close(); console.log(missing.join(' | ') || 'seeded'); process.exit(0); }
 const mapId = map.designs[0].id, tryId = map.designs[1].id, rowId = row.designs[0].id;
 
+if (want('password')) { // the question a new customer gets: the app is told that the first password is still in use
+  const me = '**/api/auth/me', no = (r) => r.fulfill({ json: { hosted: true, user: { email: 'suryoday', name: 'Suryoday Solar Projects', role: 'company', mustChange: true } } });
+  await page.route(me, no); await page.goto(BASE + '/'); const m = page.getByRole('dialog', { name: 'Choose your password' }); await m.waitFor(); await wait(900);
+  await page.locator('#pw-password').fill('example-pass-1'); await page.locator('#pw-again').fill('example-pass-1');
+  await shot('password', [page.locator('#pw-password'), page.locator('#pw-again'), m.locator('.btn.primary')], m);
+  await page.unroute(me); await page.evaluate(() => localStorage.clear()); await page.reload(); await wait(500);
+}
+
 if (LOGIN && want('signin')) {
   await page.goto(`${LOGIN}/login`); await page.locator('#li-id').waitFor(); await wait(400);
   const f = (l) => page.locator('form div', { has: page.locator('label', { hasText: l }) }).last();
@@ -187,7 +195,7 @@ if (want('create-map')) {
   await page.waitForLoadState('networkidle').catch(() => {}); await wait(4500);
   await mf('Project name').locator('input').fill('Greenfield Textiles, Unit 2'); await mf('Client name').locator('input').fill('Greenfield Textiles');
   await mf('Display address').locator('input').fill('Plot 00, IMT Manesar, Haryana');
-  await shot('create-map', [modal.locator('.seg').first(), mf('Location'), [[mf('Project name'), mf('Project type')], 'l'], [page.locator('.pick-map'), 'tr'], modal.locator('.modal-foot .btn.primary')], modal);
+  await shot('create-map', [modal.locator('.seg').first(), mf('Location'), [[mf('Project name'), mf('Project type')], 'l'], [page.locator('.pick-map'), 'tr'], [modal.locator('.modal-foot .btn.primary'), 'r']], modal);
 }
 if (want('create-shed')) {
   await page.goto(`${BASE}/projects?new=1`); await modal.waitFor(); await tall(940);
@@ -198,7 +206,7 @@ if (want('create-shed')) {
   for (const w of [24, 30, 24]) { await btn('+ Add shed').click(); await num('Width', w); }
   await mf(/per row|each row/i).locator('input').fill('2').catch(() => {});
   await wait(500);
-  await shot('create-shed', [mf('Nearest town'), [page.locator('.shed-tabs'), 'l'], [page.locator('.shed-plan'), 'l'], [[mf('Length'), mf('Edge margin')], 'l'], [[mf('Gap between sheds'), mf(/per row|each row/i)], 'l']], modal);
+  await shot('create-shed', [mf('Nearest town'), [page.locator('.shed-tabs'), 'r'], [page.locator('.shed-plan'), 'l'], [[mf('Length'), mf('Edge margin')], 'l'], [[mf('Gap between sheds'), mf(/per row|each row/i)], 'l']], modal);
 }
 await normal();
 if (want('project')) {
@@ -216,7 +224,7 @@ for (const did of [mapId, tryId]) {
   await edit(did);
   const d = await designNow(did), P = await plan(d), [godown, main] = d.sheds;
   if (want('cover')) { const h = await page.addStyleTag({ content: '.ed-canvas .hint { visibility: hidden; }' }); await shot('cover', [], page.locator('.ed-canvas')); await h.evaluate((e) => e.remove()); }
-  await shot('editor', [[page.locator('.ed-tools'), 'tr'], [btn('↶ Undo'), page.locator('.ed-top .small')], page.locator('.ed-top .eseg'), [btn('3D view ↗'), btn('Report ↗')], [P.area(-22, -30.5, 22.4, 30.5), 'tl'], [side(), 'tl'], [page.locator('.ed-canvas .hint').last(), 'l']]);
+  await shot('editor', [[page.locator('.ed-tools'), 'tr'], [btn('↶ Undo'), page.locator('.ed-top .small'), 'b'], [page.locator('.ed-top .eseg'), 'b'], [btn('3D view ↗'), btn('Report ↗'), 'b'], [P.area(-22, -30.5, 22.4, 30.5), 'tl'], [side(), 'l'], [page.locator('.ed-canvas .hint').last(), 'l']]);
   if (want('sun')) {
     await page.getByRole('button', { name: '3D', exact: true }).click();
     await page.locator('.ed-side input[type=checkbox]').last().check(); const sl = page.locator('.ed-side .slider');
@@ -253,14 +261,14 @@ for (const did of [mapId, tryId]) {
   }
   if (want('extras')) {
     await P.click(0.7, 0); await tool('Add obstruction').click(); await wait(400);
-    await shot('extras', [[tool('Add obstruction'), page.locator('.tool-sub')], tool('Add walkway'), P.area(-0.9, -22, 1.9, 22), [side(), 'tl']]);
+    await shot('extras', [[tool('Add obstruction'), page.locator('.tool-sub')], tool('Add walkway'), P.area(-0.9, -22, 1.9, 22), [side(), 'l']]);
     await tool('Add obstruction').click(); await page.keyboard.press('Escape');
   }
   if (want('keepout')) {
     await tool('No-panel area').click();
     for (const [x, z] of [[-15, 8], [-6, 8], [-6, 16], [-15, 16], [-15, 8]]) { const p = P.at(x, z); await page.mouse.move(p.x, p.y); await page.mouse.click(p.x, p.y); await wait(300); }
     await wait(500);
-    await shot('keepout', [tool('No-panel area'), P.area(-15, 8, -6, 16), [side(), 'tl']]);
+    await shot('keepout', [tool('No-panel area'), P.area(-15, 8, -6, 16), [side(), 'l']]);
     await btn('↶ Undo').click(); await wait(1500);
   }
   void godown; void main;
@@ -292,7 +300,7 @@ if (want('view') || want('access')) {
 }
 if (want('report') || want('schedule')) {
   await page.goto(`${BASE}/designs/${mapId}/report`); await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => /Download PDF/.test(b.textContent) && !b.disabled), null, { timeout: 180000 }); await wait(800);
-  await shot('report', [btn('Recalculate'), btn('Share', true), btn(/Download PDF/), [page.locator('.rp.cover .rp-cover-top img'), 'l']]);
+  await shot('report', [[btn('Recalculate'), 'b'], [btn('Share', true), 'b'], [btn(/Download PDF/), 'b'], [page.locator('.rp.cover .rp-cover-top img'), 'l']]);
   if (want('schedule')) { const s = page.locator('.rp', { hasText: /shed schedule/i }).first(); if (await s.count()) { await tall(1250); await s.scrollIntoViewIfNeeded(); await page.evaluate(() => { const e = [...document.querySelectorAll('.rp')].find((x) => /shed schedule/i.test(x.textContent)); window.scrollTo(0, e.getBoundingClientRect().top + scrollY - 70); }); await wait(500); const b = await s.boundingBox(); await shot('schedule', [], { x: b.x, y: b.y, w: b.width, h: Math.min(b.height, 420) }); } else missing.push('schedule: page not found'); }
   await normal();
 }
