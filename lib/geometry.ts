@@ -1,5 +1,5 @@
 import type { Block, Design, Keepout, LossSettings, ModuleSpec, Obstruction, Pt, Shed, Walkway } from './types';
-import { findModule, structureOf, STRUCTURE_BRAND } from './catalog';
+import { BLOCK_H, findModule, LEGS, steelOf, structureOf, STRUCTURE_BRAND } from './catalog';
 
 export const rad = (d: number) => (d * Math.PI) / 180;
 export const PANEL_THICK = 0.04;
@@ -47,6 +47,27 @@ export function blockLayout(b: Block, m: ModuleSpec): Layout {
   }
   return { Lu, Lv, width, depth, tilt: t, slots, topY };
 }
+
+// ---------- the traditional home stand: a front and a back leg ----------
+// How far the outer legs stand in from the ends of the steel they carry. beams = level beams along the rows, under panels on their long side.
+export const legInset = (len: number, beams: boolean) => (beams ? Math.max(0.1, Math.min(0.9, len * 0.2)) : Math.max(0.1, Math.min(0.6, len * 0.15)));
+export const PURLIN_AT = 0.28, RAFTER_END = 0.08; // purlins sit this share of a panel from its middle; rafters go on a little past them
+const MAX_LEG_TILT = 45, MAX_BACK = 12, r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+// Along the slope, in metres: table = the panels, run = from the front to the back leg, edge = from the lowest panel edge to the front leg.
+// drop = from the panels down to the head of a leg, foot = concrete block and base plate.
+export type LegPlan = { front: number; back: number; tilt: number; clearance: number; maxBack: number; table: number; run: number; edge: number; drop: number; foot: number; error: '' | 'order' | 'steep' | 'low' };
+// Tilt and height that follow from the two leg lengths. Lengths that cannot be built are reported, and brought to the nearest that can.
+export function legPlan(b: Block, m: ModuleSpec): LegPlan {
+  const beams = b.orientation === 'landscape', Lv = beams ? m.width : m.length, n = b.mounting === 'flush' ? Math.max(1, Math.round(b.rows)) - 1 : 0, h = steelOf(b)!;
+  const between = n * (Lv + b.gapV) + (b.aisleRowsEvery > 0 ? Math.floor(n / b.aisleRowsEvery) * b.aisleRowsGap : 0);
+  const len = between + (beams ? Lv : 2 * (PURLIN_AT * Lv + RAFTER_END)), inset = legInset(len, beams), run = len - 2 * inset, edge = (between + Lv - len) / 2 + inset;
+  const front = b.legFront ?? LEGS.front, wish = b.legBack ?? LEGS.back, maxBack = Math.min(MAX_BACK, front + run * Math.sin(rad(MAX_LEG_TILT)));
+  const back = Math.max(front, Math.min(maxBack, wish)), t = Math.asin((back - front) / run), drop = PANEL_THICK / 2 + h.purlin[0] + h.rafter[0], foot = BLOCK_H + h.plate;
+  const clear = front + foot + drop * Math.cos(t) - edge * Math.sin(t);
+  return { front, back: r4(back), tilt: r4((t * 180) / Math.PI), clearance: r4(Math.max(0.05, clear)), maxBack, table: between + Lv, run, edge, drop, foot, error: wish < front - 1e-6 ? 'order' : wish > maxBack + 1e-4 ? 'steep' : clear < 0.05 ? 'low' : '' };
+}
+export const backLegFor = (p: LegPlan, tilt: number) => r4(p.front + p.run * Math.sin(rad(tilt)));
+export const onLegs = (b: Block, m: ModuleSpec): Block => { const p = legPlan(b, m); return { ...b, legFront: p.front, legBack: p.back, tilt: p.tilt, clearance: p.clearance, ownTilt: false }; };
 
 // three.js rotation about the vertical axis for a compass azimuth
 export const blockYaw = (azimuth: number) => Math.PI - rad(azimuth);
@@ -228,7 +249,7 @@ export function designTotals(d: Design, mods: ModuleSpec[]) {
     const n = activeCount(b, m, d);
     modules += n; kwp += (n * m.watt) / 1000;
     byModule[m.id] = { name: m.name, qty: (byModule[m.id]?.qty || 0) + n };
-    const st = structureOf(b), sn = `${STRUCTURE_BRAND} · ${st.name} (${st.orientation}${st.tilt || st.home ? `, ${Math.round(b.tilt * 10) / 10}° tilt` : ''}${st.home ? `, ${Math.round(clearanceOf(b) * 100) / 100} m clear` : ''})`;
+    const st = structureOf(b), sn = `${STRUCTURE_BRAND} · ${st.name} (${st.orientation}${st.tilt || st.home ? `, ${Math.round(b.tilt * 10) / 10}° tilt` : ''}${st.legs ? `, legs ${Math.round(b.legFront! * 100) / 100} m front and ${Math.round(b.legBack! * 100) / 100} m back` : st.home ? `, ${Math.round(clearanceOf(b) * 100) / 100} m clear` : ''})`;
     if (n) byStructure[sn] = { name: sn, qty: (byStructure[sn]?.qty || 0) + n };
   }
   const acKw = d.inverter.kw * d.inverter.qty;

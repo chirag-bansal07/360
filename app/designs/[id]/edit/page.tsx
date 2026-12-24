@@ -5,11 +5,12 @@ import { useParams, useRouter } from 'next/navigation';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import Num from '@/components/Num';
 import Confirm from '@/components/Confirm';
+import { LegAsk, legFault, LegFields, legText, useLenUnit, type Legs } from '@/components/Legs';
 import { useDesign } from '@/lib/useDesign';
 import { api, fmt, fmt0, SHORT_MONTHS, newWindowId } from '@/lib/client';
-import { ELIGIBLE_CLEARANCE, findModule, findStructure, newBlock, STRUCTURE_BRAND, STRUCTURES, structureOf, uid, usualStructure } from '@/lib/catalog';
+import { ELIGIBLE_CLEARANCE, findModule, findStructure, LEGS, newBlock, STRUCTURE_BRAND, STRUCTURES, structureOf, uid, usualStructure } from '@/lib/catalog';
 import { standHeights } from '@/lib/mount';
-import { blockSlots, boxPlan, designTotals, edgeLengths, insidePoint, polyArea, polyCentre, polyPerimeter, clearanceOf, shedAzimuth, southAzimuth, shedTopY, shedUnder } from '@/lib/geometry';
+import { blockSlots, boxPlan, designTotals, edgeLengths, insidePoint, polyArea, polyCentre, polyPerimeter, backLegFor, clearanceOf, legPlan, onLegs, shedAzimuth, southAzimuth, shedTopY, shedUnder } from '@/lib/geometry';
 import { footprint, freeSpot, moveError, overlapError, separate, type Foot } from '@/lib/placement';
 import { arrange, copySheds, matchDirection, MAX_SHEDS, moveClash, movePicks, nextName, overlapsOf, rectPoints, rectSize, refit, removePicks, resizeRect, rotateShed, shedClash, shedRotation, shedsOverlap, type ArrangeOp, type CopyDir, type Pick } from '@/lib/sheds';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
@@ -55,6 +56,7 @@ export default function Editor() {
   const [hour, setHour] = useState(12);
   const [status, setStatus] = useState<'saved' | 'unsaved' | 'saving' | 'error' | 'conflict'>('saved');
   const [saveErr, setSaveErr] = useState('');
+  const [legAsk, setLegAsk] = useState(''); // the shed whose new panel set waits for the lengths of its legs
   const [confirmDel, setConfirmDel] = useState(false);
   const [, force] = useState(0);
   const past = useRef<Design[]>([]), future = useRef<Design[]>([]);
@@ -143,6 +145,8 @@ export default function Editor() {
       setNotice(`${err} Nothing was changed.`);
       return;
     }
+    const was = d.blocks.find((q) => q.id === bid)?.legBack, now = fitted.blocks.find((q) => q.id === bid)?.legBack;
+    if (!('legBack' in p) && was && now && now < was - 0.001) setNotice(`The back leg is now ${legText(now, 'ft')} (${legText(now, 'm')}). With ${legText(was, 'ft')} this smaller table would be steeper than 45°.`);
     apply(fitted, true, ['name', 'rows', 'cols'].filter((k) => k in p).map((k) => k + bid).join());
   };
   const patchSheds = (ids: string[], p: Partial<Shed>) => {
@@ -211,22 +215,33 @@ export default function Editor() {
     setTimeout(() => scene.current?.engine()?.fit(), 60);
   };
 
+  // the panel set a shed starts with. On a flat home roof it stands on front and back legs of the given lengths.
+  const makeSet = (d: Design, shed: Shed, legs?: Legs): Block => {
+    const [cx, cz] = insidePoint(shed.points), mod = (b: Block) => findModule(mods, b.moduleId);
+    const sloped = (shed.tilt || 0) > 0, usual = d.defaultStructure || usualStructure(project?.type), st = findStructure(usual), home = !sloped && !!st.home;
+    const nb = newBlock(d, 0, 0, sloped && st.home ? 'monorail' : usual);
+    let b: Block = { ...nb, name: nextName(`${shed.name} · set`, d.blocks.filter((q) => q.shedId === shed.id)), shedId: shed.id,
+      azimuth: nb.ownTilt && sloped ? ((shed.slopeAz ?? 180) + 180) % 360 : home ? southAzimuth(shed) : shedAzimuth(shed), // reverse tilt faces away from the roof slope
+      x: r2(cx), z: r2(cz), mountHeight: r2(shed.height + clearanceOf(nb)) };
+    // a home starts with the usual table of two rows of three, or the largest smaller one that fits on the roof
+    const tables = st.legs && st.orientation === 'landscape' ? [[4, 2], [3, 2], [2, 2], [2, 1], [1, 1]] : [[2, 3], [2, 2], [1, 3], [1, 2], [1, 1]];
+    if (home) for (const [rows, cols] of tables) {
+      b = { ...b, rows, cols, ...(legs && st.legs ? { legFront: legs.front, legBack: legs.back } : {}) };
+      if (blockSlots(st.legs ? onLegs(b, mod(b)) : b, mod(b), d).usable === rows * cols) break;
+    }
+    return b;
+  };
   // adds a manual panel set (rows x columns) on a shed; nothing is filled automatically
-  const addPanels = (shedId?: string) => {
+  const addPanels = (shedId?: string, legs?: Legs) => {
     const d = latest.current!;
     if (!d.sheds.length) { startDraw('shed', touch); setNotice(touch ? 'Draw the shed first: the panels go on its roof.' : 'Draw the shed outline first. Click each corner of the roof on the map.'); return; }
     const selBlock = sel?.kind === 'block' ? d.blocks.find((b) => b.id === sel.id) : null;
     const sid = shedId || (sel?.kind === 'shed' ? sel.id : selBlock?.shedId) || (d.sheds.length === 1 ? d.sheds[0].id : '');
     const shed = d.sheds.find((q) => q.id === sid);
     if (!shed) { setNotice(phone ? 'Tap the shed you want the panels on, then press “Add panels”.' : 'Click the shed you want the panels on, then press “Add panel set”.'); return; }
-    const [cx, cz] = insidePoint(shed.points);
-    const sloped = (shed.tilt || 0) > 0, usual = d.defaultStructure || usualStructure(project?.type), home = !sloped && !!findStructure(usual).home;
-    const nb = newBlock(d, 0, 0, sloped && findStructure(usual).home ? 'monorail' : usual);
-    const b: Block = { ...nb, name: nextName(`${shed.name} · set`, d.blocks.filter((q) => q.shedId === shed.id)), shedId: shed.id,
-      azimuth: nb.ownTilt && sloped ? ((shed.slopeAz ?? 180) + 180) % 360 : home ? southAzimuth(shed) : shedAzimuth(shed), // reverse tilt faces away from the roof slope
-      x: r2(cx), z: r2(cz), mountHeight: r2(shed.height + clearanceOf(nb)) };
-    // a home starts with the usual table of two rows of three, or the largest smaller one that fits on the roof
-    if (home) for (const [rows, cols] of [[2, 3], [2, 2], [1, 3], [1, 2], [1, 1]]) { b.rows = rows; b.cols = cols; if (blockSlots(b, findModule(mods, b.moduleId), d).usable === rows * cols) break; }
+    const b = makeSet(d, shed, legs);
+    if (structureOf(b).legs && !legs) { setLegAsk(shed.id); return; } // the lengths of the legs come from the user
+    setLegAsk('');
     const placed = settle(refit({ ...d, blocks: [...d.blocks, b] }, mods, shed.id), { kind: 'block', id: b.id });
     apply(refit(placed.design, mods, shed.id));
     setSel({ kind: 'block', id: b.id }); setTool('select'); setSheet('closed');
@@ -624,7 +639,7 @@ export default function Editor() {
         {shed && <ShedPanel key={shed.id} s={shed} onSize={(l, w) => reshape({ ...latest.current!, sheds: latest.current!.sheds.map((q) => (q.id === shed.id ? { ...q, points: resizeRect(q, l, w) } : q)) }, [shed.id])} onTurn={(deg) => reshape(rotateShed(latest.current!, shed.id, deg), [shed.id])} onMoveBy={(dx, dz) => moveAll([{ kind: 'shed', id: shed.id }], dx, dz)} onCopy={(n, g, dir) => cloneSheds([shed.id], n, g, dir)} design={design} mods={mods} patch={(p) => patchShed(shed.id, p)} onDelete={() => setConfirmDel(true)}
           onPanels={() => addPanels(shed.id)} onPick={(bid) => setSel({ kind: 'block', id: bid })} onClear={() => clearPanels(shed.id)} onKeepout={() => startDraw('keepout')} />}
         {keep && <KeepoutPanel key={keep.id} k={keep} patch={(p) => patchKeepout(keep.id, p)} onDelete={() => setConfirmDel(true)} />}
-        {block && <BlockPanel key={block.id} homes={project.type === 'residential'} b={block} design={design} mods={mods} patch={(p) => patchBlock(block.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)}
+        {block && <BlockPanel key={block.id} homes={project.type === 'residential'} b={block} now={() => latest.current?.blocks.find((q) => q.id === block.id) || block} design={design} mods={mods} patch={(p) => patchBlock(block.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)}
           onPanelsTool={singles} onShed={() => block.shedId && setSel({ kind: 'shed', id: block.shedId })} />}
         {(obst || walk) && <BoxPanel key={(obst || walk)!.id} o={(obst || walk)!} walkway={!!walk} roof={shedUnder(design, (obst || walk)!.x, (obst || walk)!.z)?.name || ''} patch={(p) => patchObj(obst ? 'obstructions' : 'walkways', (obst || walk)!.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)} />}
         {groupSheds && <ShedsPanel sheds={many.map((m) => design.sheds.find((q) => q.id === m.p.id)!)} design={design} mods={mods} gap={shedGap} onGap={setShedGap} onArrange={doArrange}
@@ -760,6 +775,11 @@ export default function Editor() {
             </>}
         </div>
       )}
+      {legAsk && design.sheds.some((q) => q.id === legAsk) && (() => {
+        const shed = design.sheds.find((q) => q.id === legAsk)!, last = [...design.blocks].reverse().find((q) => q.legFront && q.legBack);
+        return <LegAsk start={last ? { front: last.legFront!, back: last.legBack! } : LEGS} onNo={() => setLegAsk('')} onAdd={(l) => addPanels(shed.id, l)}
+          plan={(l) => { const b = makeSet(design, shed, l); return { ...legPlan(b, findModule(mods, b.moduleId)), size: `${b.rows * b.cols} panel${b.rows * b.cols > 1 ? 's' : ''} in ${b.rows} row${b.rows > 1 ? 's' : ''}` }; }} />;
+      })()}
       {confirmDel && ((sel && picked) || group) && <Confirm title={group ? `Delete ${many.length} ${groupSheds ? 'sheds' : 'items'}?` : 'Delete this item?'}
         text={`${group ? many.slice(0, 6).map((m) => `“${m.name}”`).join(', ') + (many.length > 6 ? ` and ${many.length - 6} more` : '') : `“${picked!.name}”`} will be removed from the design${shed || groupSheds ? ', together with the panels, obstructions and walkways on the roof' : ''}. You can bring ${group ? 'them' : 'it'} back with Undo.`}
         action="Delete" onYes={removeSelected} onNo={() => setConfirmDel(false)} />}
@@ -929,12 +949,34 @@ function KeepoutPanel({ k, patch, onDelete }: { k: Keepout; patch: (p: Partial<K
 
 // The structures to choose from. The stands for flat home roofs come first in a home project and are left out elsewhere.
 function StructureOptions({ homes }: { homes: boolean }) {
-  const one = (s: (typeof STRUCTURES)[number]) => <option key={s.id} value={s.id}>{s.name} ({s.home ? `${s.home.min} to ${s.home.max} m` : s.orientation}{s.tilt ? `, ${s.tilt}° tilt` : ''})</option>;
+  const one = (s: (typeof STRUCTURES)[number]) => <option key={s.id} value={s.id}>{s.name} ({s.legs ? `front and back legs, ${s.orientation}` : s.home ? `${s.home.min} to ${s.home.max} m` : s.orientation}{s.tilt ? `, ${s.tilt}° tilt` : ''})</option>;
   const rails = STRUCTURES.filter((s) => !s.home).map(one);
   return homes ? <><optgroup label="Stands for flat home roofs">{STRUCTURES.filter((s) => s.home).map(one)}</optgroup><optgroup label="For sheds and sloped roofs">{rails}</optgroup></> : <>{rails}</>;
 }
 
-function BlockPanel({ homes, b, design, mods, patch, onDuplicate, onDelete, onPanelsTool, onShed }: { homes: boolean; b: Block; design: Design; mods: ModuleSpec[]; patch: (p: Partial<Block>) => void; onDuplicate: () => void; onDelete: () => void; onPanelsTool: () => void; onShed: () => void }) {
+// Leg lengths of a set on the traditional stand. Tilt and height follow from them.
+function LegSettings({ b, m, patch, top, now }: { b: Block; m: ModuleSpec; patch: (p: Partial<Block>) => void; top: number; now: () => Block }) {
+  const [unit, setUnit] = useLenUnit(), [fault, setFault] = useState(''), front = b.legFront ?? LEGS.front, back = b.legBack ?? LEGS.back, clear = clearanceOf(b);
+  const change = (leg: keyof Legs, length: number) => {
+    const q = now(), was = { front: q.legFront ?? LEGS.front, back: q.legBack ?? LEGS.back }; // as it is by now: another box may have been changed a moment ago
+    const legFront = leg === 'front' ? length : was.front, legBack = leg === 'front' ? length + was.back - was.front : length; // the back leg goes along with the front one, so the tilt stays
+    const p = legPlan({ ...q, legFront, legBack }, m);
+    setFault(legFault(p, unit));
+    if (!p.error) patch({ legFront, legBack });
+  };
+  return (
+    <>
+      <LegFields legs={{ front, back }} onLegs={change} unit={unit} setUnit={setUnit} dark />
+      <div style={{ color: 'var(--ed-muted)', fontSize: 12, margin: '-2px 0 8px' }}>A new front leg takes the back leg along, so the tilt stays. A new back leg changes the tilt.</div>
+      {fault && <div className="ewarn" role="alert">{fault} Nothing was changed.</div>}
+      <div className="kv"><span>Lowest panel edge</span><b>{legText(clear, unit)} above the roof</b></div>
+      <div className="kv"><span>Highest panel edge</span><b>{legText(top, unit)} above the roof</b></div>
+      <div style={{ color: 'var(--ed-muted)', fontSize: 12, margin: '4px 0 8px' }}>Lengths are measured above the concrete block. {clear >= 1.8 && clear < ELIGIBLE_CLEARANCE - 0.005 && 'As an elevated structure it gets the PM Surya Ghar subsidy only with at least 8 feet (2.44 m) under the lowest panel edge. '}Steel is drawn in the smallest sizes of the government guidelines. A structural engineer must confirm the stand for the roof and the local wind.</div>
+    </>
+  );
+}
+
+function BlockPanel({ homes, b, now, design, mods, patch, onDuplicate, onDelete, onPanelsTool, onShed }: { homes: boolean; b: Block; now: () => Block; design: Design; mods: ModuleSpec[]; patch: (p: Partial<Block>) => void; onDuplicate: () => void; onDelete: () => void; onPanelsTool: () => void; onShed: () => void }) {
   const m = findModule(mods, b.moduleId), S = blockSlots(b, m, design), L = S.L, n = S.active.length;
   const shed = b.shedId ? design.sheds.find((s) => s.id === b.shedId) : null;
   const removed = S.ghost.length;
@@ -948,10 +990,11 @@ function BlockPanel({ homes, b, design, mods, patch, onDuplicate, onDelete, onPa
     const n = findStructure(id);
     // the row gap follows the structure's own default, unless it was changed by hand
     const gap = n.gapV ?? (st.gapV && b.gapV === st.gapV ? 0.025 : b.gapV);
-    if (n.home) return patch({ structure: id, orientation: n.orientation, mounting: st.home ? b.mounting : 'flush', tilt: st.home ? b.tilt : n.home.tilt, ownTilt: false, clearance: n.home.clear, gapV: st.home ? b.gapV : gap, gapH: Math.max(b.gapH, 0.03),
+    const legs: Partial<Block> = n.legs ? { legFront: b.legFront ?? LEGS.front, legBack: b.legBack ?? LEGS.back } : { legFront: undefined, legBack: undefined };
+    if (n.home) return patch({ ...legs, structure: id, orientation: n.orientation, mounting: st.home ? b.mounting : 'flush', tilt: st.home ? b.tilt : n.home.tilt, ownTilt: false, clearance: n.home.clear, gapV: st.home ? b.gapV : gap, gapH: Math.max(b.gapH, 0.03),
       azimuth: st.home || !shed ? b.azimuth : southAzimuth(shed) });
-    if (n.tilt) patch({ clearance: undefined, structure: id, orientation: n.orientation, mounting: 'rows', tilt: n.tilt, gapV: gap, ownTilt: true, azimuth: sloped ? (slopeAz + 180) % 360 : b.azimuth });
-    else patch({ clearance: undefined, structure: id, orientation: n.orientation, gapV: gap, ownTilt: false, ...((st.tilt || st.home) && !sloped ? { mounting: 'flush' as const, tilt: 0 } : {}) });
+    if (n.tilt) patch({ ...legs, clearance: undefined, structure: id, orientation: n.orientation, mounting: 'rows', tilt: n.tilt, gapV: gap, ownTilt: true, azimuth: sloped ? (slopeAz + 180) % 360 : b.azimuth });
+    else patch({ ...legs, clearance: undefined, structure: id, orientation: n.orientation, gapV: gap, ownTilt: false, ...((st.tilt || st.home) && !sloped ? { mounting: 'flush' as const, tilt: 0 } : {}) });
   };
   return (
     <>
@@ -980,7 +1023,8 @@ function BlockPanel({ homes, b, design, mods, patch, onDuplicate, onDelete, onPa
         <div className="ef wide"><label>{STRUCTURE_BRAND}</label><select className="eselect" value={st.id} onChange={(e) => setStructure(e.target.value as StructureId)}>
           <StructureOptions homes={!!st.home || (homes && !sloped)} />
         </select></div>
-        {st.home && <>
+        {st.legs && <LegSettings key={b.id} b={b} m={m} patch={patch} top={standHeights(b, L)[1]} now={now} />}
+        {st.home && !st.legs && <>
           <div className="ef"><label>Clear height under the panels<small>roof to the lowest panel edge</small></label><Num value={clearanceOf(b)} min={st.home.min} max={st.home.max} step={0.05} unit="m" onCommit={(v) => patch({ clearance: v })} /></div>
           <div className="kv"><span>Highest panel edge</span><b>{fmt(standHeights(b, L)[1])} m above the roof</b></div>
           {st.id === 'rcchigh' && clearanceOf(b) < ELIGIBLE_CLEARANCE - 0.001 && <div className="ewarn">The PM Surya Ghar subsidy asks for at least 8 feet ({ELIGIBLE_CLEARANCE} m) under an elevated stand.</div>}
@@ -991,7 +1035,7 @@ function BlockPanel({ homes, b, design, mods, patch, onDuplicate, onDelete, onPa
           <option value="flush">One flat plane</option>
           <option value="rows">Every row tilted on its own</option>
         </select></div>}
-        <div className="ef"><label>Panel tilt<small>{onRoof ? 'lying on the shed roof' : '0 = flat'}</small></label><Num value={b.tilt} min={0} max={60} step={0.5} unit="°" onCommit={(v) => patch({ ...own, tilt: v })} /></div>
+        <div className="ef"><label>Panel tilt<small>{st.legs ? 'changes the back leg' : onRoof ? 'lying on the shed roof' : '0 = flat'}</small></label><Num value={Math.round(b.tilt * 100) / 100} min={0} max={st.legs ? 45 : 60} step={0.5} unit="°" onCommit={(v) => patch(st.legs ? { legBack: backLegFor(legPlan(now(), m), v) } : { ...own, tilt: v })} /></div>
         <div className="ef"><label>Panels slope down towards<small>180° = south</small></label><Num value={b.azimuth} min={0} max={360} step={0.5} unit="°" onCommit={(v) => face(v)} /></div>
         <div className="eseg" style={{ marginBottom: 7 }}>
           {[['N', 0], ['E', 90], ['S', 180], ['W', 270]].map(([l, a]) => <button key={l} className={b.azimuth === a ? 'on' : ''} onClick={() => face(a as number)}>{l}</button>)}

@@ -720,7 +720,7 @@ export class Engine {
       c.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN };
       c.minZoom = 0.2; c.maxZoom = 40;
     } else {
-      c.screenSpacePanning = false; c.maxPolarAngle = 1.5; c.minDistance = 3; c.maxDistance = 1500;
+      c.screenSpacePanning = false; c.maxPolarAngle = this.aimHeight() ? 1.65 : 1.5; c.minDistance = 3; c.maxDistance = 1500;
     }
     c.addEventListener('change', () => {
       this.dirty = true; this.aimDue = true;
@@ -730,9 +730,12 @@ export class Engine {
     c.update();
   }
 
+  // The height the 3D view turns around: the ground, or on a home the panels on their stand, so that zooming in ends at the stand and not at the wall of the house.
+  private aimHeight() { return (this.design?.blocks || []).reduce((y, b) => (structureOf(b).home ? Math.max(y, b.mountHeight) : y), 0); }
+
   setView(v: '2d' | '3d') {
     if (v === this.view) return;
-    const target = this.controls.target.clone(); target.y = 0;
+    const target = this.controls.target.clone(); target.y = v === '3d' ? this.aimHeight() : 0;
     this.view = v;
     if (v === '2d') {
       this.camera = this.ortho;
@@ -741,7 +744,7 @@ export class Engine {
     } else {
       this.camera = this.persp;
       const dist = Math.max(this.orthoSize / Math.max(this.ortho.zoom, 0.01), 12);
-      this.persp.position.set(target.x, dist * 0.75, target.z + dist * 0.85);
+      this.persp.position.set(target.x, target.y + dist * 0.75, target.z + dist * 0.85);
     }
     this.controls.target.copy(target);
     this.makeControls();
@@ -758,14 +761,15 @@ export class Engine {
     const size = b.empty ? 70 : b.size * 1.5 + 12;
     const a = Math.max(this.el.clientWidth, 10) / Math.max(this.el.clientHeight, 10), tall = a < 1; // a phone held upright: the width decides
     this.glide = null;
-    this.controls.target.set(b.cx, 0, b.cz);
+    const up = this.view === '3d' ? this.aimHeight() : 0;
+    this.controls.target.set(b.cx, up, b.cz); if (this.view === '3d') this.controls.maxPolarAngle = up ? 1.65 : 1.5;
     if (this.view === '2d') {
       this.orthoSize = tall ? Math.max(b.h * 1.25 + 8, (b.w * 1.25 + 8) / a) : size; this.ortho.zoom = 1;
       this.ortho.position.set(b.cx, 600, b.cz);
       this.ortho.lookAt(b.cx, 0, b.cz);
     } else {
       const k = tall ? Math.min(0.85 / a, 2.4) : 1;
-      this.persp.position.set(b.cx, size * 0.7 * k, b.cz + size * 0.85 * k);
+      this.persp.position.set(b.cx, up + size * 0.7 * k, b.cz + size * 0.85 * k);
     }
     this.lastH = 0; // the size just worked out is for the canvas as it is now
     this.resize();

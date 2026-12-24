@@ -217,7 +217,7 @@ export const SECTIONS: Section[] = [
     id: 'panels', title: 'Placing panels', lead: 'Panels are placed in sets. A set is a grid of rows and columns, and a shed can hold as many sets as you need.',
     parts: [
       { kind: 'steps', items: [
-        'Select the shed and press **Add panel set**. The set starts with 1 row and 1 column. In a residential project it starts as a table of 2 rows and 3 columns, facing south.',
+        'Select the shed and press **Add panel set**. The set starts with 1 row and 1 column. In a residential project you are first asked for the length of the legs, and the set starts as a table of 2 rows and 3 columns, facing south.',
         'Choose the module, then enter the rows and columns.',
         'Set the gaps and the mounting structure.',
         'Drag the set into place, or move it with the arrow keys: 0.1 m a step, or 1 m with **Shift**.',
@@ -233,8 +233,16 @@ export const SECTIONS: Section[] = [
         ['Long rail', 'Landscape', 'Follows the roof'], ['Mono rail', 'Portrait', 'Follows the roof'], ['Mini rail', 'Landscape', 'Follows the roof'],
         ['Standing seam', 'Landscape', 'Follows the roof'], ['Reverse tilt', 'Landscape or portrait', '12° to start with, facing away from the roof slope'],
       ] },
-      { kind: 'head', text: 'Stands for flat home roofs' },
-      { kind: 'text', text: 'In a residential project the list of structures begins with stands for a flat concrete roof. All of them hold the panels upright (portrait) at a tilt of 10°, which you can change. **Clear height under the panels** is measured from the roof to the lowest panel edge.' },
+      { kind: 'head', text: 'Homes: front and back legs' },
+      { kind: 'text', text: 'On a flat home roof the panels stand on the **Traditional stand**: short legs in front, long legs behind, each in a concrete block. When you add a panel set, the question **How long are the legs?** appears.' },
+      { kind: 'steps', items: [
+        'Choose **Feet** or **Metres**. Enter the **Front leg** and the **Back leg**, measured from the top of the concrete block up to the steel.',
+        'Look at the side view. It shows the tilt that follows from the two lengths. With 2 rows of panels, legs of 6 and 7.5 feet give about 10°.',
+        'Press **Add panels**. The stand appears with the panels in 3D, in the 3D view and in the AR view.',
+      ] },
+      { kind: 'text', text: 'You can change the legs later in the details of the panel set. A new front leg takes the back leg along, so the tilt stays. A new back leg changes the tilt, and a new tilt changes the back leg. With more or fewer rows the legs keep their length and the tilt changes. Choose the landscape version of the stand for panels lying on their long side.' },
+      { kind: 'head', text: 'Other stands for flat home roofs' },
+      { kind: 'text', text: 'These hold the panels upright (portrait) at a tilt of 10°, which you can change. **Clear height under the panels** is measured from the roof to the lowest panel edge.' },
       { kind: 'table', head: ['Stand', 'Clear height', 'Use it for'], rows: [
         ['Low stand', '0.3 to 1 m', 'A roof that is not needed for anything else'],
         ['Medium stand', '1 to 2 m', 'Room for cleaning, and for low tanks and pipes'],

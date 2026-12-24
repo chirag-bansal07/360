@@ -126,6 +126,10 @@ label.small { display: block; margin-bottom: .25rem; }
 .modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, .32); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); display: grid; place-items: center; z-index: 50; padding: 1.25rem; animation: scrim-in .28s var(--ease) both; }
 .modal { background: rgba(255, 255, 255, .92); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%); border: 1px solid rgba(255, 255, 255, .6); border-radius: 22px; width: min(62.5rem, 100%); max-height: 94vh; overflow: auto; box-shadow: var(--shadow-3); transform-origin: 50% 40%; animation: sheet-in .36s var(--ease) both; }
 .modal.narrow { width: min(28.75rem, 100%); }
+.leg-ask { color: var(--ink); } .leg-ask .modal-body { display: grid; gap: .75rem; } .leg-sketch { width: 100%; max-height: 15rem; background: #f4f5f7; border-radius: 14px; }
+.leg-f { display: grid; grid-template-columns: 1fr 8rem; align-items: center; gap: .75rem; } .leg-f label { font-weight: 600; } .leg-f label small { display: block; font-weight: 400; color: var(--ink2); }
+.leg-f .wrap { position: relative; } .leg-f .wrap em { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); font-style: normal; color: var(--ink2); pointer-events: none; } .leg-f .input { width: 100%; padding-right: 2.25rem; text-align: right; font-variant-numeric: tabular-nums; } .leg-f .input.bad { border-color: var(--red, #d70015); }
+.leg-unit { justify-self: start; } .eseg.leg-unit { margin-bottom: .5rem; } .leg-sum { margin: 0; color: var(--ink2); } .leg-sum b { color: var(--ink); }
 .modal-head { position: sticky; top: 0; z-index: 2; padding: 1rem 1.375rem; background: rgba(255, 255, 255, .8); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); border-bottom: 1px solid var(--hair); font-weight: 600; font-size: 1.0625rem; letter-spacing: -.012em; display: flex; justify-content: space-between; align-items: center; }
 .modal-body { padding: 1.375rem; }
 .modal-foot { padding: .875rem 1.375rem; border-top: 1px solid var(--hair); display: flex; justify-content: flex-end; gap: .625rem; }

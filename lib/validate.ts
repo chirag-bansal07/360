@@ -57,7 +57,8 @@ function sets(v: any): Block[] {
     removed: Array.isArray(b.removed) ? [...new Set<string>(b.removed.filter((k: any) => typeof k === 'string' && /^\d+-\d+$/.test(k)))] : [],
     ...(typeof b.shedId === 'string' && b.shedId ? { shedId: id(b.shedId) } : {}),
     ...(STRUCTURES.some((s) => s.id === b.structure) ? { structure: b.structure as StructureId } : {}),
-    ...(b.clearance === undefined ? {} : { clearance: num(b.clearance, 0.05, 6) }),
+    ...(b.clearance === undefined ? {} : { clearance: num(b.clearance, 0.05, 15) }),
+    ...(b.legFront === undefined ? {} : { legFront: num(b.legFront, 0.1, 12) }), ...(b.legBack === undefined ? {} : { legBack: num(b.legBack, 0.1, 12) }),
     ...(typeof b.ownTilt === 'boolean' ? { ownTilt: b.ownTilt } : {}),
     ...(Array.isArray(b.roofRise) ? { roofRise: [num(b.roofRise[0], -10, 10), num(b.roofRise[1], -10, 10)] as [number, number] } : {}),
   }));
