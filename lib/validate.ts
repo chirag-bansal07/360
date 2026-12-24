@@ -5,6 +5,13 @@ import { STRUCTURES } from './catalog';
 import { MAX_SHEDS } from './sheds';
 
 export class InputError extends Error {}
+// The data sent with a request: always an object, never "null" or a list.
+export async function readBody(req: Request): Promise<any> {
+  const b = await req.json();
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw new InputError('The request could not be read.');
+  return b;
+}
+export const MAX_PANELS = 100000; // places in all panel sets of one design together
 const FAR = 20000; // metres from the site point
 const num = (v: any, min: number, max: number, dflt?: number): number => {
   if (v === undefined && dflt !== undefined) return dflt;
@@ -32,17 +39,27 @@ const points = (v: any): Pt[] => {
 const box = (o: any) => ({ x: num(o.x, -FAR, FAR), z: num(o.z, -FAR, FAR), w: num(o.w, 0.05, 1000), l: num(o.l, 0.05, 2000), h: num(o.h, 0, 300), rotation: num(o.rotation, -360, 360, 0) });
 
 export const LAYOUT = {
-  sheds: (v: any): Design['sheds'] => list(v, 'sheds', MAX_SHEDS, (s) => ({ ...s, id: id(s.id), name: text(s.name, 'Shed'), points: points(s.points), height: num(s.height, 0, 200), setback: num(s.setback, 0, 20, 0.3), ...(s.tilt === undefined ? {} : { tilt: num(s.tilt, 0, 60) }), ...(s.slopeAz === undefined ? {} : { slopeAz: num(s.slopeAz, 0, 360) }) })),
+  sheds: (v: any): Design['sheds'] => list(v, 'sheds', MAX_SHEDS, (s) => ({ id: id(s.id), name: text(s.name, 'Shed'), points: points(s.points), height: num(s.height, 0, 200), setback: num(s.setback, 0, 20, 0.3), ...(s.tilt === undefined ? {} : { tilt: num(s.tilt, 0, 60) }), ...(s.slopeAz === undefined ? {} : { slopeAz: num(s.slopeAz, 0, 360) }) })),
   keepouts: (v: any): Design['keepouts'] => list(v, 'no-panel areas', 1000, (k) => ({ id: id(k.id), name: text(k.name, 'No-panel area'), points: points(k.points) })),
-  blocks: (v: any): Block[] => list(v, 'panel sets', 1000, (b) => ({
-    ...b, id: id(b.id), name: text(b.name, 'Panel set'), x: num(b.x, -FAR, FAR), z: num(b.z, -FAR, FAR), azimuth: num(b.azimuth, 0, 360), rows: Math.round(num(b.rows, 1, 200)), cols: Math.round(num(b.cols, 1, 400)),
-    orientation: b.orientation === 'landscape' ? 'landscape' : 'portrait', mounting: b.mounting === 'rows' ? 'rows' : 'flush', moduleId: text(b.moduleId, 'm590'), tilt: num(b.tilt, 0, 60), mountHeight: num(b.mountHeight, 0, 500),
-    gapH: num(b.gapH, 0, 50), gapV: num(b.gapV, 0, 50), aisleRowsEvery: Math.round(num(b.aisleRowsEvery, 0, 200, 0)), aisleRowsGap: num(b.aisleRowsGap, 0, 50, 0.6), aisleColsEvery: Math.round(num(b.aisleColsEvery, 0, 400, 0)), aisleColsGap: num(b.aisleColsGap, 0, 50, 0.6),
-    removed: Array.isArray(b.removed) ? [...new Set<string>(b.removed.filter((k: any) => typeof k === 'string' && /^\d+-\d+$/.test(k)))] : [],
-    ...(b.structure !== undefined && !STRUCTURES.some((s) => s.id === b.structure) ? { structure: undefined } : {}),
-  })),
+  blocks: (v: any): Block[] => {
+    const all = sets(v);
+    if (all.reduce((n, b) => n + b.rows * b.cols, 0) > MAX_PANELS) throw new InputError('A design can hold at most 1,00,000 panels. Make the sets smaller, or use a second design for the rest.');
+    return all;
+  },
   obstructions: (v: any): Design['obstructions'] => list(v, 'obstructions', 2000, (o) => ({ ...box(o), id: id(o.id), name: text(o.name, 'Obstruction'), ...(['custom', 'skylight', 'fan'].includes(o.type) ? { type: o.type } : {}) })),
   walkways: (v: any): Design['walkways'] => list(v, 'walkways', 2000, (o) => ({ ...box(o), id: id(o.id), name: text(o.name, 'Walkway') })),
 };
+function sets(v: any): Block[] {
+  return list(v, 'panel sets', 1000, (b) => ({
+    id: id(b.id), name: text(b.name, 'Panel set'), x: num(b.x, -FAR, FAR), z: num(b.z, -FAR, FAR), azimuth: num(b.azimuth, 0, 360), rows: Math.round(num(b.rows, 1, 200)), cols: Math.round(num(b.cols, 1, 400)),
+    orientation: b.orientation === 'landscape' ? 'landscape' : 'portrait', mounting: b.mounting === 'rows' ? 'rows' : 'flush', moduleId: text(b.moduleId, 'm590'), tilt: num(b.tilt, 0, 60), mountHeight: num(b.mountHeight, 0, 500),
+    gapH: num(b.gapH, 0, 50), gapV: num(b.gapV, 0, 50), aisleRowsEvery: Math.round(num(b.aisleRowsEvery, 0, 200, 0)), aisleRowsGap: num(b.aisleRowsGap, 0, 50, 0.6), aisleColsEvery: Math.round(num(b.aisleColsEvery, 0, 400, 0)), aisleColsGap: num(b.aisleColsGap, 0, 50, 0.6),
+    removed: Array.isArray(b.removed) ? [...new Set<string>(b.removed.filter((k: any) => typeof k === 'string' && /^\d+-\d+$/.test(k)))] : [],
+    ...(typeof b.shedId === 'string' && b.shedId ? { shedId: id(b.shedId) } : {}),
+    ...(STRUCTURES.some((s) => s.id === b.structure) ? { structure: b.structure as StructureId } : {}),
+    ...(typeof b.ownTilt === 'boolean' ? { ownTilt: b.ownTilt } : {}),
+    ...(Array.isArray(b.roofRise) ? { roofRise: [num(b.roofRise[0], -10, 10), num(b.roofRise[1], -10, 10)] as [number, number] } : {}),
+  }));
+}
 export const isStructure = (v: any): v is StructureId => STRUCTURES.some((s) => s.id === v);
 export { text as cleanText };

@@ -109,7 +109,7 @@ export default function ProjectPage() {
           <div className="card-body empty">No reports yet. Open a design, press <b>Report (PDF)</b>, then <b>Download PDF</b> or <b>Share</b>. Every report made that way is listed here.</div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table className="table">
+            <table className="table list plain">
               <thead><tr><th>Design</th><th>Created</th><th>Plant size</th><th>Yearly generation</th><th /></tr></thead>
               <tbody>
                 {reports.map((r) => (
@@ -117,8 +117,8 @@ export default function ProjectPage() {
                     <td><b>{r.designName}</b></td>
                     <td>{fmtDateTime(r.createdAt)}</td>
                     <td>{fmt(r.kwp)} kWp · {r.modules} modules</td>
-                    <td>{fmt0(r.annualAc)} kWh</td>
-                    <td>
+                    <td>{fmt0(r.annualAc)} kWh<span className="phone-only"> a year</span></td>
+                    <td className="l-act">
                       <div className="row" style={{ gap: 6, justifyContent: 'flex-end', flexWrap: 'nowrap' }}>
                         <a className="btn sm" href={`/report/${r.token}`} target="_blank" rel="noopener noreferrer">Open</a>
                         <button className="btn sm primary" onClick={() => setShare({ kind: 'report', url: `${window.location.origin}/report/${r.token}`, name: r.designName })}><ShareIcon /> Share PDF</button>
@@ -154,7 +154,7 @@ export default function ProjectPage() {
           </div>
         </div>
       )}
-      {del && <Confirm title="Delete design?" text={`“${del.name}” will be deleted permanently. This cannot be undone.`} action="Delete design" onYes={removeDesign} onNo={() => setDel(null)} />}
+      {del && <Confirm title="Delete design?" text={`“${del.name}” will be deleted permanently, and its 3D link stops working. This cannot be undone. Saved reports of this design stay on the project page, and links to them keep working until you delete them there.`} action="Delete design" onYes={removeDesign} onNo={() => setDel(null)} />}
     </Shell>
   );
 }

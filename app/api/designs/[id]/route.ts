@@ -2,7 +2,7 @@ import { readDb, updateDb, findDesign, json, fail, thumbUrl, settingsOut } from 
 import { removeViewLink } from '@/lib/shares';
 import { pictureFor } from '@/lib/catalog';
 import { solarAllowed, guard } from '@/lib/auth';
-import { cleanText, isStructure, LAYOUT } from '@/lib/validate';
+import { cleanText, isStructure, LAYOUT, readBody } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
@@ -26,7 +26,7 @@ export const GET = guard(async function GET(_req: Request, ctx: Ctx) {
 // is overwritten: the answer is 409 and the user chooses. A save that says "force" goes through all the same.
 export const PUT = guard(async function PUT(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
-  const b = await req.json();
+  const b = await readBody(req);
   const layout = Object.fromEntries((Object.keys(LAYOUT) as (keyof typeof LAYOUT)[]).filter((k) => b[k] !== undefined).map((k) => [k, LAYOUT[k](b[k])]));
   const by = typeof b.by === 'string' ? b.by.slice(0, 40) : '';
   return updateDb((db) => {

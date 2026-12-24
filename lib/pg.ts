@@ -47,16 +47,39 @@ export function ensureSchema(): Promise<void> {
   return ready;
 }
 
-// Counts one attempt for a key. Returns false once more than `max` attempts were made inside the time window.
-export async function allow(key: string, max: number, windowSeconds: number): Promise<boolean> {
+// Counts one attempt for a key (or `take` of them at once). Returns false once more than `max` were made inside the time window.
+export async function allow(key: string, max: number, windowSeconds: number, take = 1): Promise<boolean> {
   await ensureSchema();
+  if (Math.random() < 0.005) await sql()`delete from rate_limits where reset_at < now() - interval '1 day'`; // old counters are cleared now and then
   const rows = (await sql()`
-    insert into rate_limits (key, n, reset_at) values (${key}, 1, now() + make_interval(secs => ${windowSeconds}))
+    insert into rate_limits (key, n, reset_at) values (${key}, ${take}, now() + make_interval(secs => ${windowSeconds}))
     on conflict (key) do update set
-      n = case when rate_limits.reset_at < now() then 1 else rate_limits.n + 1 end,
+      n = case when rate_limits.reset_at < now() then ${take} else rate_limits.n + ${take} end,
       reset_at = case when rate_limits.reset_at < now() then now() + make_interval(secs => ${windowSeconds}) else rate_limits.reset_at end
     returning n`) as any[];
   return rows[0].n <= max;
+}
+
+export async function forgetLimit(key: string): Promise<void> { await sql()`delete from rate_limits where key = ${key}`; }
+
+// The same for things that come by the hundred, such as map tiles. Fifty at a time are taken from the counter in the
+// database and handed out from memory, so a screen full of tiles costs a handful of queries and not one for every tile.
+const LOT = 50;
+type Lot = { left: number; until: number; full?: boolean; ask?: Promise<boolean> };
+const lots = new Map<string, Lot>();
+export async function allowMany(key: string, max: number, windowSeconds: number): Promise<boolean> {
+  for (;;) {
+    let lot = lots.get(key);
+    if (lot && lot.left > 0 && lot.until > Date.now()) { lot.left--; return true; }
+    if (lot?.full && lot.until > Date.now()) return false;
+    if (!lot?.ask) {
+      if (lots.size > 5000) lots.clear();
+      const mine: Lot = { left: 0, until: 0 };
+      mine.ask = allow(key, max, windowSeconds, LOT).then((ok) => { mine.left = ok ? LOT : 0; mine.full = !ok; mine.until = Date.now() + (ok ? 600000 : 60000); return ok; }).finally(() => { mine.ask = undefined; });
+      lots.set(key, mine); lot = mine;
+    }
+    if (!(await lot.ask)) return false;
+  }
 }
 
 // App-wide values set by the admin (for example the Google Maps key). Remembered for 30 seconds.

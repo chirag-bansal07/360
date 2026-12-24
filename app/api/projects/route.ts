@@ -3,6 +3,7 @@ import { readDb, updateDb, json, fail, thumbUrl } from '@/lib/store';
 import { uid, newDesign } from '@/lib/catalog';
 import { guessUtcOffset } from '@/lib/sun';
 import { layoutSheds, rectPoints } from '@/lib/sheds';
+import { readBody } from '@/lib/validate';
 import type { Project, Shed } from '@/lib/types';
 
 const num = (v: any, min: number, max: number, dflt: number) => { const n = Number(v); return isFinite(n) ? Math.max(min, Math.min(max, n)) : dflt; };
@@ -20,7 +21,7 @@ export const GET = guard(async function GET() {
 });
 
 export const POST = guard(async function POST(req: Request) {
-  const b = await req.json();
+  const b = await readBody(req), text = (v: any) => String(v || '').trim().slice(0, 500);
   const noMap = b.noMap === true;
   let lat = Number(b.lat), lng = Number(b.lng);
   const placed = b.lat != null && b.lng != null && isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
@@ -47,10 +48,11 @@ export const POST = guard(async function POST(req: Request) {
   }
   const imagery = (await solarAllowed()) ? { imagery: 'auto' as const } : {};
   return updateDb((db) => {
+  if (db.projects.length >= 2000) return fail('This login holds 2,000 projects, which is the most it can. Delete projects you no longer need.');
   const project: Project = {
-    id: uid(), number: db.nextNumber++, name: String(b.name).trim(), clientName: String(b.clientName).trim(),
-    phone: String(b.phone || '').trim(), email: String(b.email || '').trim(), address: String(b.address || '').trim(),
-    displayAddress: String(b.displayAddress || b.address || '').trim(), type: b.type === 'residential' ? 'residential' : 'commercial',
+    id: uid(), number: db.nextNumber++, name: text(b.name), clientName: text(b.clientName),
+    phone: text(b.phone), email: text(b.email), address: text(b.address),
+    displayAddress: text(b.displayAddress || b.address), type: b.type === 'residential' ? 'residential' : 'commercial',
     lat, lng, utcOffset: guessUtcOffset(lat, lng), createdAt: new Date().toISOString(), weather: null,
     ...(noMap ? { noMap: true } : {}),
     ...imagery,

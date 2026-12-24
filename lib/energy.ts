@@ -10,17 +10,7 @@ import { MID_DAY, MONTHS, MONTH_DAYS, sunVector, sunsetHourAngle } from './sun';
 const HOURS = 16; // solar hours 4.5 .. 19.5
 const hourOf = (k: number) => 4.5 + k;
 
-type Box = { c: number[]; u: number[]; v: number[]; n: number[]; hu: number; hv: number; hn: number; r: number };
-type Group = { blockIndex: number; flush: boolean; c: number[]; r: number; boxes: Box[] };
-
-function groupSphere(boxes: Box[]): { c: number[]; r: number } {
-  const c = [0, 0, 0];
-  for (const b of boxes) { c[0] += b.c[0]; c[1] += b.c[1]; c[2] += b.c[2]; }
-  c[0] /= boxes.length; c[1] /= boxes.length; c[2] /= boxes.length;
-  let r = 0;
-  for (const b of boxes) r = Math.max(r, Math.hypot(b.c[0] - c[0], b.c[1] - c[1], b.c[2] - c[2]) + b.r);
-  return { c, r };
-}
+type Box = { c: number[]; u: number[]; v: number[]; n: number[]; hu: number; hv: number; hn: number; r: number; own: number }; // own = the flush set this panel belongs to, or -1
 const dot = (a: number[], b: number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 function sphereMiss(o: number[], s: number[], c: number[], r: number) {
@@ -43,6 +33,38 @@ function rayHitsBox(o: number[], s: number[], b: Box) {
     if (tmin > tmax) return false;
   }
   return true;
+}
+
+// Everything that throws a shadow, sorted into a tree of ever smaller spaces. The ray to the sun only looks into the spaces it
+// passes through, so a plant of ten thousand panels takes seconds and not minutes.
+type Space = { lo: number[]; hi: number[]; boxes?: Box[]; a?: Space; b?: Space };
+function spaceOf(boxes: Box[]): Space {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const b of boxes) for (let i = 0; i < 3; i++) {
+    const e = Math.abs(b.u[i]) * b.hu + Math.abs(b.v[i]) * b.hv + Math.abs(b.n[i]) * b.hn + 1e-4;
+    lo[i] = Math.min(lo[i], b.c[i] - e); hi[i] = Math.max(hi[i], b.c[i] + e);
+  }
+  if (boxes.length <= 4) return { lo, hi, boxes };
+  const ax = hi[0] - lo[0] > hi[2] - lo[2] ? 0 : 2, sorted = [...boxes].sort((p, q) => p.c[ax] - q.c[ax]), half = sorted.length >> 1;
+  return { lo, hi, a: spaceOf(sorted.slice(0, half)), b: spaceOf(sorted.slice(half)) };
+}
+function rayMeets(o: number[], s: number[], lo: number[], hi: number[]) {
+  let t0 = 0, t1 = Infinity;
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(s[i]) < 1e-12) { if (o[i] < lo[i] || o[i] > hi[i]) return false; continue; }
+    let a = (lo[i] - o[i]) / s[i], b = (hi[i] - o[i]) / s[i];
+    if (a > b) { const c = a; a = b; b = c; }
+    if (a > t0) t0 = a;
+    if (b < t1) t1 = b;
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+// self = the panel the ray starts from; own = its set, when that lies in one plane (it cannot shade itself)
+function inShadow(o: number[], s: number[], at: Space, self: Box, own: number): boolean {
+  if (!rayMeets(o, s, at.lo, at.hi)) return false;
+  if (at.boxes) return at.boxes.some((b) => b !== self && (own < 0 || b.own !== own) && !sphereMiss(o, s, b.c, b.r) && rayHitsBox(o, s, b));
+  return inShadow(o, s, at.a!, self, own) || inShadow(o, s, at.b!, self, own);
 }
 
 // A neighbouring building as something that throws a shadow: its outline, from the ground up to its roof plane.
@@ -71,7 +93,7 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
   const totals = designTotals(design, mods);
 
   // ---------- geometry ----------
-  const groups: Group[] = [];
+  const things: Box[] = [];
   const blocks = design.blocks.map((b, bi) => {
     const m = findModule(mods, b.moduleId);
     const { L, active } = blockSlots(b, m, design);
@@ -79,16 +101,10 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
     const u = [cy, 0, -sy], v = [ct * sy, -st, ct * cy], n = [st * sy, ct, st * cy];
     const panels = active.map((s) => {
       const c = [b.x + s.lx * cy + s.lz * sy, s.ly, b.z - s.lx * sy + s.lz * cy];
-      const box: Box = { c, u, v, n, hu: L.Lu / 2, hv: L.Lv / 2, hn: PANEL_THICK / 2, r: Math.hypot(L.Lu, L.Lv) / 2 + 0.05 };
+      const box: Box = { c, u, v, n, hu: L.Lu / 2, hv: L.Lv / 2, hn: PANEL_THICK / 2, r: Math.hypot(L.Lu, L.Lv) / 2 + 0.05, own: b.mounting === 'flush' ? bi : -1 };
+      things.push(box);
       return { key: s.key, box };
     });
-    if (panels.length && b.mounting === 'flush') groups.push({ blockIndex: bi, flush: true, boxes: panels.map((p) => p.box), ...groupSphere(panels.map((p) => p.box)) });
-    else if (panels.length) {
-      // tilted rows can shade each other, so keep one group per row for fast rejection
-      const byRow = new Map<string, Box[]>();
-      for (const p of panels) { const r = p.key.split('-')[0]; if (!byRow.has(r)) byRow.set(r, []); byRow.get(r)!.push(p.box); }
-      for (const boxes of byRow.values()) groups.push({ blockIndex: bi, flush: false, boxes, ...groupSphere(boxes) });
-    }
     return { b, m, n, panels, kwp: (panels.length * m.watt) / 1000, cosTilt: ct };
   });
   for (const o of design.obstructions) {
@@ -98,11 +114,15 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
     const nn: [number, number, number] = roof ? shedNormal(roof) : [0, 1, 0];
     const base = roof ? shedRoofY(roof, o.x, o.z) : 0;
     const tip = (a: [number, number, number]) => (roof ? tipToRoof(roof, a) : a);
-    const box: Box = { c: [o.x + nn[0] * o.h / 2, base + nn[1] * o.h / 2, o.z + nn[2] * o.h / 2], u: tip([cy, 0, -sy]), v: tip([sy, 0, cy]), n: nn, hu: o.w / 2, hv: o.l / 2, hn: o.h / 2, r: Math.hypot(o.w, o.l, o.h) / 2 };
-    groups.push({ blockIndex: -1, flush: false, boxes: [box], c: box.c, r: box.r });
+    const box: Box = { c: [o.x + nn[0] * o.h / 2, base + nn[1] * o.h / 2, o.z + nn[2] * o.h / 2], u: tip([cy, 0, -sy]), v: tip([sy, 0, cy]), n: nn, hu: o.w / 2, hv: o.l / 2, hn: o.h / 2, r: Math.hypot(o.w, o.l, o.h) / 2, own: -1 };
+    things.push(box);
   }
 
-  const buildings = (design.sheds || []).filter((q) => q.points.length >= 3 && q.height > 0).map((shed) => ({ shed, top: shedTopY(shed) }));
+  const buildings = (design.sheds || []).filter((q) => q.points.length >= 3 && q.height > 0).map((shed) => {
+    const top = shedTopY(shed), xs = shed.points.map((p) => p[0]), zs = shed.points.map((p) => p[1]);
+    return { shed, top, lo: [Math.min(...xs) - 1e-4, -1e6, Math.min(...zs) - 1e-4], hi: [Math.max(...xs) + 1e-4, top, Math.max(...zs) + 1e-4] };
+  });
+  const all = things.length ? spaceOf(things) : null;
 
   // ---------- shading: which panels are in shadow at each sample hour ----------
   const shadeFrac = blocks.map(() => Array.from({ length: 12 }, () => new Float32Array(HOURS)));
@@ -119,18 +139,7 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
         let shadedCount = 0;
         bl.panels.forEach((p, pi) => {
           const o = [p.box.c[0] + bl.n[0] * 0.05, p.box.c[1] + bl.n[1] * 0.05, p.box.c[2] + bl.n[2] * 0.05];
-          let hit = false;
-          for (const g of groups) {
-            if (g.blockIndex === bi && g.flush) continue;
-            if (sphereMiss(o, s, g.c, g.r)) continue;
-            for (const bx of g.boxes) {
-              if (bx === p.box) continue;
-              if (sphereMiss(o, s, bx.c, bx.r)) continue;
-              if (rayHitsBox(o, s, bx)) { hit = true; break; }
-            }
-            if (hit) break;
-          }
-          if (!hit) hit = near.some((q) => rayHitsShed(o, s, q.shed, q.top));
+          const hit = (!!all && inShadow(o, s, all, p.box, p.box.own)) || near.some((q) => rayMeets(o, s, q.lo, q.hi) && rayHitsShed(o, s, q.shed, q.top));
           if (hit) shadedCount++; else unshaded[bi][pi]++;
         });
         if (bl.panels.length) shadeFrac[bi][mth][k] = shadedCount / bl.panels.length;
@@ -233,6 +242,6 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
     pr: kwp && A.poa ? (A.ac / (kwp * A.poa)) * 100 : 0,
     specific: kwp ? A.ac / kwp : 0,
     shadeFreePct: panelCount ? (freeSum / panelCount) * 100 : 100,
-    monthly, losses: lossRows, access, poaByBlock, signature: designSignature(design),
+    monthly, losses: lossRows, access, poaByBlock, signature: designSignature(design, mods, losses),
   };
 }

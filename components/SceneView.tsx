@@ -9,7 +9,7 @@ type Props = {
   design: Design; mods: ModuleSpec[]; results: Results | null;
   view: '2d' | '3d'; tool: Tool; selected?: Selection; also?: NonNullable<Selection>[];
   sun?: [number, number, number] | null; colorMode?: ColorMode;
-  events?: EngineEvents; overlay?: boolean; draw?: DrawKind | null; drawRect?: boolean;
+  events?: EngineEvents; overlay?: boolean; draw?: DrawKind | null; drawRect?: boolean; aim?: boolean; // aim: corners are set under a crosshair (touch screens)
 };
 export type SceneHandle = { engine: () => Engine | null };
 
@@ -55,6 +55,7 @@ const SceneView = forwardRef<SceneHandle, Props>(function SceneView(p, ref) {
           onAzimuth: (d) => setAz(d),
           onImagery: (info) => setImagery(info),
           onVertexMove: (k, i, n, x, z) => events.current.onVertexMove?.(k, i, n, x, z),
+          onCorner: (sides) => events.current.onCorner?.(sides),
           onDraw: (info) => events.current.onDraw?.(info),
           onDrawDone: (k, pts) => events.current.onDrawDone?.(k, pts),
         });
@@ -79,7 +80,7 @@ const SceneView = forwardRef<SceneHandle, Props>(function SceneView(p, ref) {
   useEffect(() => { eng.current?.setAlso(p.also || []); }, [p.also]);
   useEffect(() => { eng.current?.setColorMode(p.colorMode || 'normal'); }, [p.colorMode]);
   useEffect(() => { eng.current?.setSun(p.sun || null); }, [p.sun]);
-  useEffect(() => { if (p.draw) eng.current?.startDraw(p.draw, !!p.drawRect); else eng.current?.cancelDraw(); }, [p.draw, p.drawRect]);
+  useEffect(() => { if (p.draw) eng.current?.startDraw(p.draw, !!p.drawRect, !!p.aim); else eng.current?.cancelDraw(); }, [p.draw, p.drawRect, p.aim]);
 
   return (
     <>

@@ -56,12 +56,12 @@ export default function Shell({ children }: { children: ReactNode }) {
           <Link href="/" className={on('/') ? 'on' : ''}><Icon d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z" />Dashboard</Link>
           <Link href="/projects" className={on('/projects') || on('/designs') ? 'on' : ''}><Icon d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />Projects</Link>
           <Link href="/settings" className={on('/settings') ? 'on' : ''}><Icon d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.8-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.8-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.8h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />Settings</Link>
-          <a href="/guide" target="_blank" rel="noopener"><Icon d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 4M12 17.2v.1" />User guide</a>
+          <a href="/guide" target="_blank" rel="noopener"><Icon d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9.2a2.6 2.6 0 0 1 5 .8c0 1.8-2.5 2.2-2.5 4M12 17.2v.1" /><span><span className="wide-only">User </span>guide</span></a>
         </nav>
-        <div className="side-foot">{co?.logo ? 'SunCraft3D · ' : ''}Solar plant layout planner<br />
+        <div className="side-foot"><span className="wide-only">{co?.logo ? 'SunCraft3D · ' : ''}Solar plant layout planner<br /></span>
           {me?.hosted
-            ? <>{me.user ? <span style={{ wordBreak: 'break-all' }}>{me.user.name || me.user.email}{me.user.role === 'admin' ? ' · Admin' : ''}</span> : null}<br /><a href="#" onClick={(e) => { e.preventDefault(); signOut(); }}>Sign out</a></>
-            : 'Data is saved on this computer.'}
+            ? <><span className="wide-only">{me.user ? <span style={{ wordBreak: 'break-all' }}>{me.user.name || me.user.email}{me.user.role === 'admin' ? ' · Admin' : ''}</span> : null}<br /></span><a href="#" onClick={(e) => { e.preventDefault(); signOut(); }}>Sign out</a></>
+            : <span className="wide-only">Data is saved on this computer.</span>}
         </div>
       </aside>
       <main className="main">{children}</main>

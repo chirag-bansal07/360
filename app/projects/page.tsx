@@ -31,8 +31,8 @@ export default function Projects() {
     <Shell>
       <div className="page-head">
         <h1>Projects</h1>
-        <div className="row">
-          <input className="input" style={{ width: 280 }} placeholder="Search by project, client or address" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="row find-row">
+          <input className="input" type="search" style={{ width: 280 }} placeholder="Search by project, client or address" value={q} onChange={(e) => setQ(e.target.value)} />
           <button className="btn primary" onClick={() => setCreating(true)}>+ Create new project</button>
         </div>
       </div>
@@ -41,17 +41,17 @@ export default function Projects() {
         {list && list.length === 0 ? (
           <div className="empty"><h3>No projects yet</h3><p>A project is one site. Add its location, then lay out the panels.</p><button className="btn primary" onClick={() => setCreating(true)}>+ Create new project</button></div>
         ) : (
-          <table className="table">
-            <thead><tr><th colSpan={2}>Projects ({list ? shown.length : '…'})</th><th>Designs</th><th>Created on</th><th>Client name</th><th>Action</th></tr></thead>
+          <table className="table list">
+            <thead><tr><th colSpan={2}>Projects ({list ? shown.length : '…'})</th><th className="wide-only">Designs</th><th className="wide-only">Created on</th><th className="wide-only">Client name</th><th className="wide-only">Action</th></tr></thead>
             <tbody>
               {shown.map((p) => (
                 <tr key={p.id} className="click" onMouseEnter={() => warm(p.id)} onClick={() => router.push(`/projects/${p.id}`)}>
-                  <td style={{ width: 80 }}>{p.thumb ? <img className="thumb" src={p.thumb} alt="" loading="lazy" /> : <div className="thumb" />}</td>
-                  <td><b>{p.name}</b><span className="badge">{p.number}</span><div className="muted small" style={{ fontStyle: 'italic' }}>{p.type}</div><div className="muted small">{p.address}</div></td>
-                  <td>{p.designCount}</td>
-                  <td>{fmtDate(p.createdAt)}</td>
-                  <td>{p.clientName}</td>
-                  <td><button className="icon-btn danger" title="Delete project" onClick={(e) => { e.stopPropagation(); setDel(p); }}>🗑</button></td>
+                  <td className="l-pic" style={{ width: 80 }}>{p.thumb ? <img className="thumb" src={p.thumb} alt="" loading="lazy" /> : <div className="thumb" />}</td>
+                  <td><b>{p.name}</b><span className="badge">{p.number}</span><div className="muted small wide-only" style={{ fontStyle: 'italic' }}>{p.type}</div><div className="muted small l-addr">{p.address}</div><div className="small phone-only">{p.clientName} · {p.designCount} design{p.designCount === 1 ? '' : 's'} · {fmtDate(p.createdAt)}</div></td>
+                  <td className="wide-only">{p.designCount}</td>
+                  <td className="wide-only">{fmtDate(p.createdAt)}</td>
+                  <td className="wide-only">{p.clientName}</td>
+                  <td className="l-act"><button className="icon-btn danger" title="Delete project" aria-label={`Delete ${p.name}`} onClick={(e) => { e.stopPropagation(); setDel(p); }}>🗑</button></td>
                 </tr>
               ))}
               {list && list.length > 0 && shown.length === 0 && <tr><td colSpan={6} className="empty">No project matches “{q}”.</td></tr>}

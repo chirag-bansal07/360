@@ -75,6 +75,21 @@ export function shedError(before: Design, after: Design, mods: ModuleSpec[], mov
 }
 export const moveError = (before: Design, after: Design, mods: ModuleSpec[], moved: Ref[]) => shedError(before, after, mods, moved) || overlapError(after, mods, moved);
 
+// After a roof was tilted or turned, its panel sets lie differently. A set that now lies over something it did not touch before
+// goes to the nearest clear place on the roof. moved, stuck = the names of the sets that were moved, and of those with no room left.
+export function separate(before: Design, after: Design, mods: ModuleSpec[], shedIds: string[]): { design: Design; moved: string[]; stuck: string[] } {
+  let d = after;
+  const moved: string[] = [], stuck: string[] = [];
+  for (const { id, shedId, name } of after.blocks) {
+    const me = [{ kind: 'block', id }];
+    if (!shedId || !shedIds.includes(shedId) || !overlapError(d, mods, me) || overlapError(before, mods, me)) continue;
+    const at = freeSpot(d, mods, me[0]);
+    if (!at) { stuck.push(name); continue; }
+    d = { ...d, blocks: d.blocks.map((b) => (b.id === id ? { ...b, ...at } : b)) }; moved.push(name);
+  }
+  return { design: d, moved, stuck };
+}
+
 // Nearest place to where a new item stands now at which it overlaps nothing (a panel set also keeps all its panels
 // on the shed). Returns its own place when that is already clear, and null when there is no room nearby.
 export function freeSpot(d: Design, mods: ModuleSpec[], p: Ref): { x: number; z: number } | null {

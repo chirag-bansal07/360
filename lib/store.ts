@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from './catalog';
 import { HOSTED } from './session';
 import { requireUserId } from './auth';
 import { ensureSchema, getAppSetting, setAppSetting, sql } from './pg';
+import { InputError } from './validate';
 
 // SUNCRAFT_DATA points a test or demo run at its own folder, so it never touches the real projects
 export const DATA_DIR = process.env.SUNCRAFT_DATA || path.join(process.cwd(), 'data');
@@ -35,11 +36,22 @@ export async function readDb(): Promise<Db> {
     const rows = (await sql()`select data from workspaces where user_id = ${userId}`) as any[];
     return rows.length ? normalise(rows[0].data as Db) : empty();
   }
-  try {
-    return normalise(JSON.parse(fs.readFileSync(FILE, 'utf8')) as Db);
-  } catch {
-    return empty();
-  }
+  const text = readFile(FILE);
+  return text === null ? empty() : normalise(text as Db);
+}
+// A file that is not there yet is an empty start. One that is there but cannot be read is never treated as empty:
+// the next save would replace every project with nothing.
+export function readFile(file: string): unknown | null {
+  let text: string;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e: any) { if (e?.code === 'ENOENT') return null; throw new InputError(`The data file ${file} cannot be opened. Close other programs that use it and try again.`); }
+  try { return JSON.parse(text); } catch { throw new InputError(`The data file ${file} is damaged, so nothing is changed. The save before it is in ${path.basename(file)}.bak: put that one in its place.`); }
+}
+export function writeFile(file: string, text: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, text);
+  if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak');
+  fs.renameSync(tmp, file);
 }
 
 // A named user's workspace, for shared links (the visitor is not signed in).
@@ -59,10 +71,7 @@ export async function writeDb(db: Db): Promise<void> {
       on conflict (user_id) do update set data = excluded.data, updated_at = now()`;
     return;
   }
-  fs.mkdirSync(DIR, { recursive: true });
-  const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, FILE);
+  writeFile(FILE, JSON.stringify(db));
 }
 
 // Reads the data, changes it and writes it back as one step. Two requests at the same time (two windows, or a calculation
@@ -114,6 +123,10 @@ export function findDesign(db: Db, designId: string): { project: Project; design
   }
   return null;
 }
+
+// Whether a place is the site of one of these projects.
+export const hasSite = (db: Db, lat: number, lng: number) =>
+  isFinite(lat) && isFinite(lng) && db.projects.some((p) => !p.noMap && p.lat.toFixed(5) === lat.toFixed(5) && p.lng.toFixed(5) === lng.toFixed(5));
 
 // Pictures are not sent inside the data. A screen gets a short address instead and the browser keeps the picture:
 // the address changes whenever the picture does.

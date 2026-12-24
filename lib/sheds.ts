@@ -2,7 +2,7 @@
 // A shed always takes everything on its roof with it: panel sets, obstructions, walkways and no-panel areas.
 import type { Block, Design, Keepout, ModuleSpec, Pt, Shed } from './types';
 import { findModule } from './catalog';
-import { blockLayout, blockYaw, edgeLengths, pointInPoly, polyCentre, rad, ROOF_CLEARANCE, shedRoofY, shedUnder, toWorld } from './geometry';
+import { blockLayout, blockYaw, edgeLengths, insidePoint, pointInPoly, polyCentre, rad, ROOF_CLEARANCE, shedRoofY, shedUnder, toWorld } from './geometry';
 import { footprint, moveError, overlapError, shedError, type Foot, type Ref } from './placement';
 
 export type PickKind = 'block' | 'obstruction' | 'walkway' | 'shed' | 'keepout';
@@ -52,7 +52,7 @@ export function ridersOf(d: Design, shedIds: Iterable<string>): Map<string, stri
   for (const b of d.blocks) put('block', b.id, b.shedId);
   for (const o of d.obstructions) put('obstruction', o.id, shedUnder(d, o.x, o.z)?.id);
   for (const o of d.walkways) put('walkway', o.id, shedUnder(d, o.x, o.z)?.id);
-  for (const k of d.keepouts) if (k.points.length >= 3) { const [x, z] = polyCentre(k.points); put('keepout', k.id, shedUnder(d, x, z)?.id); }
+  for (const k of d.keepouts) if (k.points.length >= 3) { const [x, z] = insidePoint(k.points); put('keepout', k.id, shedUnder(d, x, z)?.id); }
   return on;
 }
 

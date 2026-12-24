@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, apiRecent } from './client';
 import { imageryInfo } from './imageryInfo';
 import { allModules } from './catalog';
-import { designSignature } from './geometry';
+import { isStale } from './geometry';
 import type { Design, Project, Results, Settings } from './types';
 
 // Loads one design with its project and settings. With "share" it loads what a shared link shows instead.
@@ -25,7 +25,7 @@ export function useDesign(id: string | undefined, share?: string) {
   }, [id, share]);
 
   const mods = useMemo(() => allModules(settings), [settings]);
-  const stale = useMemo(() => !!design?.results && design.results.signature !== designSignature(design), [design]);
+  const stale = useMemo(() => !share && !!design && isStale(design, mods, settings?.losses), [share, design, mods, settings]); // a shared link is checked by the server
 
   // beforeCalc lets the editor finish saving first
   const calculate = useCallback(async (beforeCalc?: () => Promise<void>) => {

@@ -3,16 +3,15 @@
 //  - 'report' : a report saved at one moment. It keeps its own copy of the layout and numbers, so it never changes.
 // Anyone who has the link can open it without signing in. The link is a random id that cannot be guessed.
 // Hosted: the "shares" table. On this computer: data/shares.json.
-import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import type { Db, Design, Project, Settings } from './types';
 import { HOSTED } from './session';
 import { requireUserId } from './auth';
 import { ensureSchema, sql } from './pg';
-import { DATA_DIR, readDb, readDbOf, findDesign } from './store';
-import { allModules, pictureFor } from './catalog';
-import { designTotals } from './geometry';
+import { DATA_DIR, readDb, readDbOf, readFile, writeFile, findDesign } from './store';
+import { allModules, DEFAULT_LOSSES, pictureFor } from './catalog';
+import { designTotals, hashOf, isStale, plainText } from './geometry';
 
 export type ReportMeta = { designName: string; kwp: number; modules: number; annualAc: number; stamp: string };
 export type ReportItem = { token: string; designId: string; createdAt: string } & ReportMeta;
@@ -23,13 +22,10 @@ const FILE = path.join(DATA_DIR, 'shares.json');
 const TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function localRows(): Row[] {
-  try { return JSON.parse(fs.readFileSync(FILE, 'utf8')) as Row[]; } catch { return []; }
+  return (readFile(FILE) as Row[] | null) || [];
 }
 function localSave(rows: Row[]) {
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  const tmp = FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(rows));
-  fs.renameSync(tmp, FILE);
+  writeFile(FILE, JSON.stringify(rows));
 }
 const fromPg = (r: any): Row => ({ token: r.token, userId: r.user_id, kind: r.kind, projectId: r.project_id, designId: r.design_id, meta: r.meta, data: r.data, createdAt: new Date(r.created_at).toISOString() });
 
@@ -49,6 +45,18 @@ function publicCopy(project: Project | Omit<Project, 'designs'>, design: Design,
     design: { ...design, thumb: undefined } as Design,
     project: { ...p, clientName: withClient ? p.clientName : '', phone: '', email: '', weather: null } as Omit<Project, 'designs'>,
     settings: { company: settings.company, customModules: settings.customModules, losses: settings.losses, googleMapsKey: '' } as Settings,
+  };
+}
+
+// The 3D link shows the plant and its main figures. The company's contact details, loss values and other modules stay behind,
+// and so do figures that no longer belong to the layout.
+function viewCopy(project: Project, design: Design, settings: Settings) {
+  const mods = allModules(settings), used = new Set(design.blocks.map((b) => b.moduleId)), c = publicCopy(project, design, settings, false);
+  const { savedBy, ...shown } = c.design;
+  return {
+    design: { ...shown, results: isStale(design, mods, settings.losses) ? null : design.results && { ...design.results, losses: [], signature: '' } } as Design,
+    project: { ...c.project, id: '', number: 0 },
+    settings: { ...c.settings, company: { name: settings.company.name, logo: settings.company.logo, email: '', phone: '' }, customModules: settings.customModules.filter((m) => used.has(m.id)), losses: DEFAULT_LOSSES },
   };
 }
 
@@ -91,8 +99,10 @@ export async function saveReport(designId: string): Promise<{ token: string } | 
   if (!hit) return { error: 'Design not found.', status: 404 };
   const { design, project } = hit;
   if (!design.results) return { error: 'Calculate generation first. A report needs the yearly production figures.', status: 400 };
-  const t = designTotals(design, allModules(db.settings));
-  const meta: ReportMeta = { designName: design.name, kwp: t.kwp, modules: t.modules, annualAc: design.results.annualAc, stamp: `${design.updatedAt}|${design.results.calculatedAt}` };
+  const mods = allModules(db.settings);
+  if (isStale(design, mods, db.settings.losses)) return { error: 'The layout, a module or a loss value changed after the last calculation. Press Recalculate first.', status: 409 };
+  const data = publicCopy(project, design, db.settings, true), t = designTotals(design, mods);
+  const meta: ReportMeta = { designName: design.name, kwp: t.kwp, modules: t.modules, annualAc: design.results.annualAc, stamp: `${design.results.calculatedAt}|${hashOf(plainText(data, true))}` }; // the same only when nothing at all in the report changed
   if (HOSTED) {
     await ensureSchema();
     const rows = (await sql()`select token from shares where user_id = ${userId} and kind = 'report' and design_id = ${designId} and meta->>'stamp' = ${meta.stamp} limit 1`) as any[];
@@ -101,8 +111,9 @@ export async function saveReport(designId: string): Promise<{ token: string } | 
     const old = localRows().find((r) => r.kind === 'report' && r.designId === designId && r.meta?.stamp === meta.stamp);
     if (old) return { token: old.token };
   }
+  if ((await listReports(project.id)).length >= 300) return { error: 'This project holds 300 saved reports, which is the most it can. Delete old ones on the project page.', status: 400 };
   const token = randomUUID();
-  await insert({ token, userId, kind: 'report', projectId: project.id, designId, meta, data: publicCopy(project, design, db.settings, true), createdAt: new Date().toISOString() });
+  await insert({ token, userId, kind: 'report', projectId: project.id, designId, meta, data, createdAt: new Date().toISOString() });
   return { token };
 }
 
@@ -163,7 +174,7 @@ export async function openShare(token: string): Promise<Shared | null> {
   const db: Db = await readDbOf(row.userId);
   const hit = findDesign(db, row.designId);
   if (!hit) return null; // the design was deleted
-  return { kind: 'view', createdAt: row.createdAt, ownerId: row.userId, ...publicCopy(hit.project, hit.design, db.settings, false) };
+  return { kind: 'view', createdAt: row.createdAt, ownerId: row.userId, ...viewCopy(hit.project, hit.design, db.settings) };
 }
 
 // Where a link's site is, for the map pictures. Remembered for a minute so a page of tiles is one lookup.

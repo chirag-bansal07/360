@@ -1,13 +1,22 @@
 // Small helpers shared by the screens.
 
-// This browser window. A save says which window it came from, so a change made in another one is noticed.
-export const WINDOW_ID = Math.random().toString(36).slice(2, 12);
-export async function api<T = any>(url: string, method = 'GET', body?: any): Promise<T> {
+// Names one opening of the editor or the 3D view. A save says which one it came from, so a change made in another is noticed.
+export const newWindowId = () => Math.random().toString(36).slice(2, 12);
+const writing = new Set<Promise<unknown>>(); // layouts being saved right now
+let writes = 0; // goes up when a save starts and again when it ends
+export function api<T = any>(url: string, method = 'GET', body?: any): Promise<T> {
+  if (method === 'GET') return ask<T>(url, method, body);
+  writes++;
+  const p = ask<T>(url, method, body).finally(() => { writes++; writing.delete(p); });
+  if (method === 'PUT') writing.add(p);
+  return p;
+}
+async function ask<T>(url: string, method: string, body?: any): Promise<T> {
   let res: Response;
   try {
     res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
   } catch {
-    throw new Error('Cannot reach the SunCraft3D server. Check your connection, or that the app is still running.');
+    throw new Error('Cannot reach SunCraft3D. Check your internet connection.');
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 401 && typeof window !== 'undefined') { forgetAll(); window.location.href = '/login'; throw new Error('Please sign in again.'); }
@@ -39,8 +48,11 @@ export function stored<T = any>(url: string): T | null {
 export function apiKeep<T = any>(url: string): Promise<T> {
   const now = flying.get(url);
   if (now) return now as Promise<T>;
-  const p = api<T>(url).then((r) => {
-    kept.set(url, r); gotAt.set(url, Date.now());
+  let began = writes;
+  // leaving the editor saves in the background: the next screen waits for that save (a few seconds at most), or it would show the layout from before it
+  const first = writing.size && url.startsWith('/api/designs/') ? Promise.race([Promise.allSettled([...writing]), new Promise((r) => setTimeout(r, 8000))]) : null;
+  const p = (first ? first.then(() => { began = writes; return api<T>(url); }) : api<T>(url)).then((r) => {
+    kept.set(url, r); if (began === writes) gotAt.set(url, Date.now());
     try { if (storable(url)) { const s = JSON.stringify(r); if (s.length < 300000) window.localStorage.setItem(STORE + url, s); } } catch { /* storage full or off */ }
     return r;
   }).finally(() => { if (flying.get(url) === p) flying.delete(url); });

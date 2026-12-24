@@ -1,4 +1,4 @@
-import type { Block, Design, Keepout, ModuleSpec, Obstruction, Pt, Shed, Walkway } from './types';
+import type { Block, Design, Keepout, LossSettings, ModuleSpec, Obstruction, Pt, Shed, Walkway } from './types';
 import { findModule, structureOf, STRUCTURE_BRAND } from './catalog';
 
 export const rad = (d: number) => (d * Math.PI) / 180;
@@ -65,6 +65,20 @@ export const edgeLengths = (p: Pt[]) => p.map((a, i) => { const b = p[(i + 1) % 
 export const polyPerimeter = (p: Pt[]) => edgeLengths(p).reduce((s, l) => s + l, 0);
 export function polyCentre(p: Pt[]): Pt {
   return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];
+}
+// A place on the roof for a new item: the middle, or for an L or U shape (whose middle may lie outside) the place farthest from every edge.
+export function insidePoint(p: Pt[]): Pt {
+  const c = polyCentre(p);
+  if (pointInPoly(c[0], c[1], p)) return c;
+  const xs = p.map((q) => q[0]), zs = p.map((q) => q[1]), x0 = Math.min(...xs), z0 = Math.min(...zs), w = Math.max(...xs) - x0, h = Math.max(...zs) - z0;
+  let best = p[0], far = -1;
+  for (let i = 1; i < 40; i++) for (let j = 1; j < 40; j++) {
+    const x = x0 + (w * i) / 40, z = z0 + (h * j) / 40;
+    if (!pointInPoly(x, z, p)) continue;
+    const d = distToEdges(x, z, p);
+    if (d > far + 1e-9) { far = d; best = [x, z]; }
+  }
+  return best;
 }
 export function pointInPoly(x: number, z: number, p: Pt[]): boolean {
   let inside = false;
@@ -187,6 +201,7 @@ export function blockSlots(b: Block, m: ModuleSpec, d: { sheds?: Shed[]; keepout
       if (shed) {
         for (const [x, z] of rect) if (!pointInPoly(x, z, shed.points) || distToEdges(x, z, shed.points) < shed.setback - 1e-4) return false;
         if (edgesCross(rect, shed.points)) return false;
+        if (shed.points.some(([x, z]) => pointInPoly(x, z, rect) || distToEdges(x, z, rect) < shed.setback - 1e-4)) return false; // a notch may point at the middle of a panel
       }
       for (const k of keepouts) if (k.points.length >= 3 && polysOverlap(rect, k.points)) return false;
       return true;
@@ -227,10 +242,34 @@ export function designBounds(d: Design, mods: ModuleSpec[]) {
     const L = blockLayout(b, findModule(mods, b.moduleId)); add(b.x, b.z, blockYaw(b.azimuth), L.width / 2, L.depth / 2);
   }
   for (const o of [...d.obstructions, ...d.walkways] as (Obstruction | Walkway)[]) add(o.x, o.z, -rad(o.rotation), o.w / 2, o.l / 2);
-  if (!isFinite(minX)) return { cx: 0, cz: 0, size: 60, empty: true };
-  return { cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, size: Math.max(maxX - minX, maxZ - minZ, 10), empty: false };
+  if (!isFinite(minX)) return { cx: 0, cz: 0, size: 60, w: 40, h: 40, empty: true };
+  return { cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, size: Math.max(maxX - minX, maxZ - minZ, 10), w: Math.max(maxX - minX, 6), h: Math.max(maxZ - minZ, 6), empty: false };
 }
 
-export function designSignature(d: Design): string {
-  return JSON.stringify([d.blocks, d.obstructions, d.inverter, d.sheds || [], d.keepouts || []]);
+// ---------- do the calculated figures still belong to this layout? ----------
+// The same text for the same content: keys in alphabetical order (the database stores them in an order of its own), names left out.
+export function plainText(v: any, names = false): string {
+  if (Array.isArray(v)) return `[${v.map((x) => plainText(x, names)).join()}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).filter((k) => v[k] !== undefined && (names || k !== 'name')).sort().map((k) => `${k}:${plainText(v[k], names)}`).join()}}`;
+  return JSON.stringify(v ?? null);
+}
+export function hashOf(text: string): string {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (b >>> 0).toString(36) + (a >>> 0).toString(36);
+}
+const layoutOf = (d: Design) => [d.blocks, d.obstructions, d.inverter, d.sheds || [], d.keepouts || []];
+// Everything the yearly figures depend on: the layout, the size and watt of the modules used, and the loss values.
+export function designSignature(d: Design, mods: ModuleSpec[], losses: LossSettings): string {
+  const used = [...new Set(d.blocks.map((b) => b.moduleId))].sort().map((id) => { const m = findModule(mods, id); return [id, m.watt, m.length, m.width]; });
+  const { degradation, ...first } = losses; // the yearly ageing does not change the first year
+  return `v2:${hashOf(plainText([layoutOf(d), used, first]))}`;
+}
+export function isStale(d: Design, mods: ModuleSpec[], losses?: LossSettings | null): boolean {
+  const r = d.results;
+  if (!r) return false;
+  if (Math.abs(r.kwp - designTotals(d, mods).kwp) > 0.0005) return true; // another number of panels, or another watt
+  if (r.signature?.startsWith('v2:')) return !!losses && r.signature !== designSignature(d, mods, losses);
+  try { return plainText(JSON.parse(r.signature)) !== plainText(layoutOf(d)); } catch { return true; } // calculated before December 2026: only the layout was noted
 }

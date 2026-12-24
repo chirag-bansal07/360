@@ -18,6 +18,7 @@ export default function DesignSummary() {
       <div className="page-head">
         <h1>{design.name}</h1>
         <div className="row">
+          <Link className="btn dark phone-only" href={`/designs/${id}/edit`}>Edit design</Link>
           <Link className="btn" href={`/designs/${id}/view`}>3D view ↗</Link>
           <Link className="btn primary" href={`/designs/${id}/report`}>Report (PDF) ↗</Link>
         </div>
@@ -44,7 +45,7 @@ export default function DesignSummary() {
             </div>
             <div className="card-body">
               {calcError && <div className="error">{calcError}</div>}
-              {stale && <div className="note" style={{ marginBottom: 12 }}>The layout changed after these numbers were calculated. Press Recalculate to update them.</div>}
+              {stale && <div className="note" style={{ marginBottom: 12 }}>The layout, a module or a loss value changed after these numbers were calculated. Press Recalculate to update them.</div>}
               {!r ? (
                 <div className="empty">{t.modules === 0 ? <>No panels in this design yet. <Link href={`/designs/${id}/edit`}><u>Open the editor</u></Link> and add a panel block.</> : 'Press “Calculate generation” to estimate the yearly production.'}</div>
               ) : (
@@ -53,7 +54,7 @@ export default function DesignSummary() {
                   <div style={{ fontSize: 22, fontWeight: 700 }}>{fmt(r.annualAc / 1000)} MWh</div>
                   <div className="bars">
                     {r.monthly.map((m, i) => (
-                      <div className="bar" key={i} title={`${m.month}: ${fmt0(m.ac)} kWh`}><em>{fmt0(m.ac / 1000)}k</em><i style={{ height: `${(m.ac / max) * 82}%` }} /><span>{SHORT_MONTHS[i]}</span></div>
+                      <div className="bar" key={i} title={`${m.month}: ${fmt0(m.ac)} kWh`}><em>{max < 10000 ? fmt0(m.ac) : `${fmt0(m.ac / 1000)}k`}</em><i style={{ height: `${(m.ac / max) * 82}%` }} /><span>{SHORT_MONTHS[i]}</span></div>
                     ))}
                   </div>
                   <div className="muted small" style={{ marginTop: 8 }}>AC energy per month (kWh)</div>

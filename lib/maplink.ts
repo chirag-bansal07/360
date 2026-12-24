@@ -41,6 +41,6 @@ export function placeName(url: string): string {
 export function isGoogleMapsHost(url: string): boolean {
   try {
     const h = new URL(url).hostname.toLowerCase();
-    return h === 'maps.app.goo.gl' || h === 'goo.gl' || h === 'g.co' || h === 'google.com' || h.endsWith('.google.com') || /^(www\.|maps\.)?google\.[a-z.]{2,6}$/.test(h);
+    return h === 'maps.app.goo.gl' || h === 'goo.gl' || h === 'g.co' || h === 'google.com' || h.endsWith('.google.com') || /^(www\.|maps\.)?google\.(com|[a-z]{2}|com?\.[a-z]{2})$/.test(h);
   } catch { return false; }
 }

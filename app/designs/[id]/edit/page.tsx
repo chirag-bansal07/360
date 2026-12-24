@@ -1,21 +1,22 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import Num from '@/components/Num';
 import Confirm from '@/components/Confirm';
 import { useDesign } from '@/lib/useDesign';
-import { api, fmt, fmt0, SHORT_MONTHS, WINDOW_ID } from '@/lib/client';
+import { api, fmt, fmt0, SHORT_MONTHS, newWindowId } from '@/lib/client';
 import { findModule, findStructure, newBlock, STRUCTURE_BRAND, STRUCTURES, structureOf, uid } from '@/lib/catalog';
-import { blockSlots, boxPlan, designTotals, edgeLengths, pointInPoly, polyArea, polyCentre, polyPerimeter, ROOF_CLEARANCE, shedAzimuth, shedTopY, shedUnder } from '@/lib/geometry';
-import { footprint, freeSpot, moveError, overlapError, type Foot } from '@/lib/placement';
+import { blockSlots, boxPlan, designTotals, edgeLengths, insidePoint, polyArea, polyCentre, polyPerimeter, ROOF_CLEARANCE, shedAzimuth, shedTopY, shedUnder } from '@/lib/geometry';
+import { footprint, freeSpot, moveError, overlapError, separate, type Foot } from '@/lib/placement';
 import { arrange, copySheds, matchDirection, MAX_SHEDS, moveClash, movePicks, nextName, overlapsOf, rectPoints, rectSize, refit, removePicks, resizeRect, rotateShed, shedClash, shedRotation, shedsOverlap, type ArrangeOp, type CopyDir, type Pick } from '@/lib/sheds';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
 import type { Block, Design, Keepout, ModuleSpec, Obstruction, ObstructionType, Pt, Shed, StructureId, Walkway } from '@/lib/types';
 import type { DrawKind, Selection, Tool } from '@/lib/engine';
+import { Crosshair, Dock, DrawBar, I, ICON, ModeBar, MovePad, PhoneTop, PickBar, Sheet, Stepper, useSureTaps, type DrawInfo, type PickAction, type SheetState } from '@/components/EditorTouch';
+import { PHONE, TOUCH, useMedia } from '@/lib/useMedia';
 
-const I = ({ d }: { d: string }) => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
 const clockLabel = (h: number) => { const hh = Math.floor(h), mm = Math.round((h - hh) * 60); return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`; };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -37,7 +38,12 @@ export default function Editor() {
   const [view, setView] = useState<'2d' | '3d'>('2d');
   const [tool, setTool] = useState<Tool>('select');
   const [draw, setDraw] = useState<DrawKind | null>(null);
-  const [drawInfo, setDrawInfo] = useState<{ points: Pt[]; cursor: Pt | null } | null>(null);
+  const [drawInfo, setDrawInfo] = useState<DrawInfo>(null);
+  const phone = useMedia(PHONE), touch = useMedia(TOUCH); // phone: small screen, its own layout; touch: worked with fingers
+  useSureTaps();
+  const [sheet, setSheet] = useState<SheetState>('closed'); // phone: the settings panel
+  const [pad, setPad] = useState(false); // phone: the arrows that move the selection in small steps
+  const [corner, setCorner] = useState<[number, number] | null>(null); // a corner is being dragged: its two sides
   const [notice, setNotice] = useState('');
   const [shedMenu, setShedMenu] = useState(false); // the three ways to add a shed
   const [drawRect, setDrawRect] = useState(false); // the outline being drawn is a three-click rectangle
@@ -54,6 +60,7 @@ export default function Editor() {
   const latest = useRef<Design | null>(null);
   const dirty = useRef(false), timer = useRef<any>(null), saving = useRef<Promise<void> | null>(null);
   const lastTag = useRef({ tag: '', at: 0 }); // the last recorded change, so a run of small ones undoes in one step
+  const me = useRef(''); me.current ||= newWindowId();
   const base = useRef(''), force409 = useRef(false), clash = useRef(false); // the saved version this window builds on
   const thumbDue = useRef<boolean | null>(null); // the list picture is out of date (null: not edited yet, due only when there is none)
   latest.current = design;
@@ -62,14 +69,14 @@ export default function Editor() {
   // ---------- saving ----------
   const save = useCallback(async (withThumb = false) => {
     clearTimeout(timer.current);
-    if (clash.current && !force409.current) return; // another window's version is waiting for a choice
+    if (clash.current && !force409.current) { setStatus('conflict'); return; } // another window's version is waiting for a choice
     if (saving.current) await saving.current;
     const d = latest.current;
     const picture = withThumb && (thumbDue.current ?? !d?.thumb); // a new picture only when the layout changed
     if (!d || (!dirty.current && !picture)) return;
     dirty.current = false;
     setStatus('saving');
-    const body: any = { base: base.current, by: WINDOW_ID, force: force409.current, name: d.name, sheds: d.sheds, keepouts: d.keepouts, blocks: d.blocks, obstructions: d.obstructions, walkways: d.walkways, inverter: d.inverter, defaultModuleId: d.defaultModuleId, structureName: d.structureName, defaultStructure: d.defaultStructure };
+    const body: any = { base: base.current, by: me.current, force: force409.current, name: d.name, sheds: d.sheds, keepouts: d.keepouts, blocks: d.blocks, obstructions: d.obstructions, walkways: d.walkways, inverter: d.inverter, defaultModuleId: d.defaultModuleId, structureName: d.structureName, defaultStructure: d.defaultStructure };
     if (picture) { try { body.thumb = scene.current?.engine()?.snapshot({ size: 480, quality: 0.72 }); } catch { /* picture is optional */ } }
     saving.current = api(`/api/designs/${id}`, 'PUT', body)
       .then((r: any) => { base.current = r.updatedAt; force409.current = false; clash.current = false; if (picture && body.thumb) thumbDue.current = false; if (!dirty.current) setStatus('saved'); })
@@ -92,20 +99,28 @@ export default function Editor() {
     if (record && !run) { past.current.push(cur); if (past.current.length > 80) past.current.shift(); future.current = []; }
     latest.current = next;
     setDesign(next);
-    dirty.current = true; thumbDue.current = true; setStatus('unsaved');
+    dirty.current = true; thumbDue.current = true; setStatus(clash.current ? 'conflict' : 'unsaved');
     clearTimeout(timer.current);
     timer.current = setTimeout(() => save(false), 800);
   }, [save, setDesign]);
 
-  const undo = () => { const p = past.current.pop(); if (!p || !latest.current) return; future.current.push(latest.current); apply({ ...p, results: latest.current.results }, false); setSel(null); setMulti([]); force((n) => n + 1); };
-  const redo = () => { const f = future.current.pop(); if (!f || !latest.current) return; past.current.push(latest.current); apply({ ...f, results: latest.current.results }, false); setSel(null); setMulti([]); force((n) => n + 1); };
+  // what was selected stays selected after Undo and Redo, unless it is gone with that step
+  const keepSel = (d: Design) => {
+    const there = (s: { kind: string; id: string }) => ({ shed: d.sheds, keepout: d.keepouts, block: d.blocks, obstruction: d.obstructions, walkway: d.walkways } as Record<string, { id: string }[]>)[s.kind]?.some((o) => o.id === s.id);
+    setSel((s) => (s && there(s) ? s : null)); setMulti((m) => m.filter(there));
+  };
+  const undo = () => { const p = past.current.pop(); if (!p || !latest.current) return; future.current.push(latest.current); apply({ ...p, results: latest.current.results }, false); keepSel(p); force((n) => n + 1); };
+  const redo = () => { const f = future.current.pop(); if (!f || !latest.current) return; past.current.push(latest.current); apply({ ...f, results: latest.current.results }, false); keepSel(f); force((n) => n + 1); };
   const go = async (url: string) => { router.prefetch(url); await save(true); if (dirty.current) return; router.push(url); };
 
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); e.returnValue = ''; } };
     window.addEventListener('beforeunload', warn);
+    // a phone that is locked, or an app that is left, gives no other warning: save at once, and try again when back or online
+    const now = () => { if (dirty.current) save(false); };
+    document.addEventListener('visibilitychange', now); window.addEventListener('online', now);
     // leaving with the browser's Back button: what is not saved yet is saved on the way out
-    return () => { window.removeEventListener('beforeunload', warn); clearTimeout(timer.current); if (dirty.current) save(false); };
+    return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('visibilitychange', now); window.removeEventListener('online', now); clearTimeout(timer.current); if (dirty.current) save(false); };
   }, [save]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 6000); return () => clearTimeout(t); }, [notice]);
 
@@ -127,11 +142,18 @@ export default function Editor() {
       setNotice(`${err} Nothing was changed.`);
       return;
     }
-    apply(fitted, true, 'name' in p ? `name${bid}` : '');
+    apply(fitted, true, ['name', 'rows', 'cols'].filter((k) => k in p).map((k) => k + bid).join());
   };
   const patchSheds = (ids: string[], p: Partial<Shed>) => {
     const d = latest.current!;
-    apply(refit({ ...d, sheds: d.sheds.map((s) => (ids.includes(s.id) ? { ...s, ...p } : s)) }, mods), true, 'name' in p ? `name${ids[0]}` : '');
+    let next = refit({ ...d, sheds: d.sheds.map((s) => (ids.includes(s.id) ? { ...s, ...p } : s)) }, mods);
+    if ('tilt' in p || 'slopeAz' in p) {
+      const r = separate(d, next, mods, ids);
+      if (r.moved.length) next = refit(r.design, mods);
+      if (r.stuck.length) setNotice(`There is no clear place on the roof for “${r.stuck[0]}”, so it now lies over another item. Move it or make it smaller.`);
+      else if (r.moved.length) setNotice(`${r.moved.length === 1 ? `“${r.moved[0]}” was` : `${r.moved.length} panel sets were`} moved to a clear place, because the sets would have overlapped.`);
+    }
+    apply(next, true, 'name' in p ? `name${ids[0]}` : '');
   };
   const patchShed = (sid: string, p: Partial<Shed>) => patchSheds([sid], p);
   // a new shape for sheds (size, turn): refused when it would put one over another shed
@@ -171,7 +193,7 @@ export default function Editor() {
   const centre = () => scene.current?.engine()?.viewCentre() || { x: 0, z: 0 };
 
   const roomForShed = () => { if ((latest.current?.sheds.length || 0) < MAX_SHEDS) return true; setNotice(`A design can hold at most ${MAX_SHEDS} sheds. Start a second design for the rest.`); return false; };
-  const startDraw = (kind: DrawKind, rect = false) => { if (kind === 'shed' && !roomForShed()) return; setTool('select'); setSel(null); setMulti([]); setNotice(''); setShedMenu(false); setShedForm(null); setDrawRect(rect); setDraw(kind); };
+  const startDraw = (kind: DrawKind, rect = false) => { if (kind === 'shed' && !roomForShed()) return; setTool('select'); setSel(null); setMulti([]); setNotice(''); setShedMenu(false); setShedForm(null); setSheet('closed'); if (touch) setView('2d'); setDrawRect(rect); setDraw(kind); };
   const stopDraw = () => { setDraw(null); setDrawInfo(null); };
   // A shed from typed dimensions: a rectangle at the middle of the view, or beside the other sheds when that place is taken.
   const addShedBySize = () => {
@@ -183,29 +205,28 @@ export default function Editor() {
       const all = d.sheds.flatMap((s) => s.points), xs = all.map((q) => q[0]), zs = all.map((q) => q[1]), wide = Math.max(...shed.points.map((q) => q[0])) - Math.min(...shed.points.map((q) => q[0]));
       shed.points = rectPoints(r2(Math.max(...xs) + 3 + wide / 2), r2((Math.min(...zs) + Math.max(...zs)) / 2), f.l, f.w, f.rot);
     }
-    apply({ ...d, sheds: [...d.sheds, shed] }); setSel({ kind: 'shed', id: shed.id }); setShedForm(null);
-    setNotice(`Shed added: ${fmt(f.l)} × ${fmt(f.w)} m. Drag the round orange handle to move it. Then press “Add panel set”.`);
+    apply({ ...d, sheds: [...d.sheds, shed] }); setSel({ kind: 'shed', id: shed.id }); setShedForm(null); setSheet('closed');
+    setNotice(`Shed added: ${fmt(f.l)} × ${fmt(f.w)} m. Drag the round orange handle to move it. Then press “${phone ? 'Add panels' : 'Add panel set'}”.`);
     setTimeout(() => scene.current?.engine()?.fit(), 60);
   };
 
   // adds a manual panel set (rows x columns) on a shed; nothing is filled automatically
   const addPanels = (shedId?: string) => {
     const d = latest.current!;
-    if (!d.sheds.length) { setNotice('Draw the shed outline first. Click each corner of the roof on the map.'); startDraw('shed'); return; }
+    if (!d.sheds.length) { startDraw('shed', touch); setNotice(touch ? 'Draw the shed first: the panels go on its roof.' : 'Draw the shed outline first. Click each corner of the roof on the map.'); return; }
     const selBlock = sel?.kind === 'block' ? d.blocks.find((b) => b.id === sel.id) : null;
     const sid = shedId || (sel?.kind === 'shed' ? sel.id : selBlock?.shedId) || (d.sheds.length === 1 ? d.sheds[0].id : '');
     const shed = d.sheds.find((q) => q.id === sid);
-    if (!shed) { setNotice('Click the shed you want the panels on, then press “Add panel set”.'); return; }
-    const [cx, cz] = polyCentre(shed.points);
-    const inside = pointInPoly(cx, cz, shed.points);
+    if (!shed) { setNotice(phone ? 'Tap the shed you want the panels on, then press “Add panels”.' : 'Click the shed you want the panels on, then press “Add panel set”.'); return; }
+    const [cx, cz] = insidePoint(shed.points);
     const nb = newBlock(d), sloped = (shed.tilt || 0) > 0;
     const b: Block = { ...nb, name: nextName(`${shed.name} · set`, d.blocks.filter((q) => q.shedId === shed.id)), shedId: shed.id,
       azimuth: nb.ownTilt && sloped ? ((shed.slopeAz ?? 180) + 180) % 360 : shedAzimuth(shed), // reverse tilt faces away from the roof slope
-      x: r2(inside ? cx : shed.points[0][0]), z: r2(inside ? cz : shed.points[0][1]), mountHeight: r2(shed.height + ROOF_CLEARANCE) };
+      x: r2(cx), z: r2(cz), mountHeight: r2(shed.height + ROOF_CLEARANCE) };
     const placed = settle(refit({ ...d, blocks: [...d.blocks, b] }, mods, shed.id), { kind: 'block', id: b.id });
     apply(refit(placed.design, mods, shed.id));
-    setSel({ kind: 'block', id: b.id }); setTool('select');
-    setNotice(placed.crowded ? CROWDED : `Panel set added with 1 row × 1 column. Set rows, columns and gaps on the right, and drag it into place.`);
+    setSel({ kind: 'block', id: b.id }); setTool('select'); setSheet('closed');
+    setNotice(placed.crowded ? CROWDED : phone ? 'Panel set added. Set its rows and columns below, then drag it into place.' : `Panel set added with 1 row × 1 column. Set rows, columns and gaps on the right, and drag it into place.`);
   };
   const clearPanels = (shedId: string) => {
     const d = latest.current!;
@@ -220,7 +241,7 @@ export default function Editor() {
     // with a shed (or one of its panel sets) selected, the obstruction starts on that roof
     const sid = sel?.kind === 'shed' ? sel.id : sel?.kind === 'block' ? d.blocks.find((b) => b.id === sel.id)?.shedId : d.sheds.length === 1 ? d.sheds[0].id : '';
     const on = d.sheds.find((q) => q.id === sid) || shedUnder(d, c.x, c.z);
-    const at = on ? polyCentre(on.points) : [c.x, c.z];
+    const at = on ? insidePoint(on.points) : [c.x, c.z];
     const label = type === 'skylight' ? 'Skylight' : type === 'fan' ? 'Exhaust fan' : 'Obstruction';
     // skylight: a clear roof sheet 1 m wide and 3 m long, running down the slope; exhaust fan: 0.6 m across and 0.6 m tall
     const size = type === 'skylight' ? { w: 3, l: 1, h: 0.05 } : type === 'fan' ? { w: 0.6, l: 0.6, h: 0.6 } : { w: 2, l: 2, h: on ? 1 : 2 };
@@ -235,7 +256,7 @@ export default function Editor() {
     // with a shed (or one of its panel sets) selected, the walkway starts on that roof, running along its long side
     const sid = sel?.kind === 'shed' ? sel.id : sel?.kind === 'block' ? d.blocks.find((b) => b.id === sel.id)?.shedId : d.sheds.length === 1 ? d.sheds[0].id : '';
     const on = d.sheds.find((q) => q.id === sid) || shedUnder(d, c.x, c.z);
-    const at = on ? polyCentre(on.points) : [c.x, c.z];
+    const at = on ? insidePoint(on.points) : [c.x, c.z];
     const w: Walkway = { id: uid(), name: nextName('Walkway', d.walkways), x: r2(at[0]), z: r2(at[1]), w: 0.31, l: 3.66, h: 1, rotation: on ? (shedAzimuth(on) + 90) % 180 : 90 };
     if (on) setNotice(`Walkway placed on the roof of ${on.name}. Drag it into place; it follows the roof tilt.`);
     const placed = settle({ ...d, walkways: [...d.walkways, w] }, { kind: 'walkway', id: w.id });
@@ -281,13 +302,13 @@ export default function Editor() {
   const removeSelected = () => {
     const l = current(); if (!l.length) return;
     apply(removePicks(latest.current!, l));
-    setSel(null); setMulti([]); setConfirmDel(false);
+    setSel(null); setMulti([]); setConfirmDel(false); setSheet('closed'); setPad(false);
     if (l.length > 1) setNotice(`${l.length} items removed. Undo brings them back.`);
   };
   const nudge = (dx: number, dz: number) => { const l = current(); if (l.length) moveAll(l, dx, dz, 'nudge' + l.map((p) => p.id).join()); };
 
   const selectAllSheds = () => { const l = latest.current?.sheds || []; if (l.length) { setTool('select'); pickMany(l.map((q) => ({ kind: 'shed', id: q.id }))); } };
-  const areaTool = () => { stopDraw(); setShedMenu(false); setObMenu(false); if (tool === 'area') setTool('select'); else { setView('2d'); setTool('area'); } };
+  const areaTool = () => { stopDraw(); setSheet('closed'); setPad(false); setShedMenu(false); setObMenu(false); if (tool === 'area') setTool('select'); else { setView('2d'); setTool('area'); } };
 
   const events = useMemo(() => ({
     onSelect: (s: Selection, add?: boolean) => {
@@ -331,28 +352,33 @@ export default function Editor() {
       if (kind === 'shed') { const s = d.sheds.find((q) => q.id === sid); if (s) patchShed(sid, { points: move(s.points) }); }
       else { const k = d.keepouts.find((q) => q.id === sid); if (k) patchKeepout(sid, { points: move(k.points) }); }
     },
-    onDraw: (info: { kind: DrawKind; points: Pt[]; cursor: Pt | null } | null) => setDrawInfo(info),
+    onDraw: (info: DrawInfo) => setDrawInfo(info),
+    onCorner: (sides: [number, number] | null) => setCorner(sides),
     onDrawDone: (kind: DrawKind, points: Pt[]) => {
       const d = latest.current!;
       setDraw(null); setDrawInfo(null);
-      if (polyArea(points) < 1) { setNotice('That outline is too small. Zoom in and click the corners again.'); return; }
+      if (polyArea(points) < 1) { setNotice(`That outline is too small. Zoom in and ${touch ? 'set' : 'click'} the corners again.`); return; }
       if (kind === 'shed') {
         const shed: Shed = { id: uid(), name: nextName('Shed', d.sheds), points, height: d.sheds[d.sheds.length - 1]?.height ?? 6, setback: d.sheds[d.sheds.length - 1]?.setback ?? 0.3 };
         const over = d.sheds.find((q) => shedsOverlap(q, shed));
         // the outline only: panels are added from the Panels section
         apply({ ...d, sheds: [...d.sheds, shed] }); setSel({ kind: 'shed', id: shed.id });
-        setNotice(over ? `This shed lies partly over “${over.name}”. Drag its corner dots, or move it, so that the roofs do not overlap.` : `Shed measured: ${fmt(polyArea(points))} m². No panels yet: press “Add panel set” under 2 · Panels and enter rows and columns.`);
+        if (touch) setTimeout(() => scene.current?.engine()?.fit(points), 60); // drawn zoomed in, one corner at a time: now show all of it
+        setNotice(over ? `This shed lies partly over “${over.name}”. Drag its corner dots, or move it, so that the roofs do not overlap.` : `Shed measured: ${fmt(polyArea(points))} m². No panels yet: press ${phone ? '“Add panels”.' : '“Add panel set” under 2 · Panels and enter rows and columns.'}`);
       } else {
         const k: Keepout = { id: uid(), name: nextName('No-panel area', d.keepouts), points };
         const before = designTotals(d, mods).modules;
         const next = { ...d, keepouts: [...d.keepouts, k] };
         apply(next); setSel({ kind: 'keepout', id: k.id });
+        if (touch) setTimeout(() => scene.current?.engine()?.fit(points), 60);
         const gone = before - designTotals(next, mods).modules;
         setNotice(`No-panel area marked: ${fmt(polyArea(points))} m². ${gone ? `${gone} panels removed from it.` : 'Panels will stay out of it.'}`);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [apply, mods]);
+  }), [apply, mods, touch, phone]);
+
+  useEffect(() => { if (!sel && multi.length < 2) setPad(false); }, [sel, multi]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -390,7 +416,7 @@ export default function Editor() {
   const totalsNow = useMemo(() => (design ? designTotals(design, mods) : null), [design, mods]);
 
   if (!design || !project) {
-    return <div className="ed" style={{ display: 'grid', placeItems: 'center', gridTemplateColumns: '1fr', gridTemplateRows: '1fr' }}>{error ? <div className="eerr">{error} <Link href="/projects"><u>Back to projects</u></Link></div> : 'Loading design…'}</div>;
+    return <div className="ed" style={{ display: 'grid', placeItems: 'center', gridTemplateColumns: '1fr', gridTemplateRows: '1fr', padding: 16 }}>{error ? <div className="eerr">{error} <Link href="/projects"><u>Back to projects</u></Link></div> : 'Loading design…'}</div>;
   }
 
   const totals = totalsNow!;
@@ -441,9 +467,68 @@ export default function Editor() {
   else if (group) hint = groupSheds ? `${many.length} sheds selected · drag an orange handle to move them · Ctrl + click adds or removes one · Esc clears` : `${many.length} items selected · Ctrl + click adds or removes one · line them up or set the gap on the right · Esc clears`;
   else hint = view === '2d' ? 'Click a shed or its panels to edit · Ctrl + click, or Shift + drag a box, selects several · drag empty space to pan · scroll to zoom' : 'Drag to rotate · right-drag to pan · scroll to zoom';
 
+  // the same guidance in the words of a touch screen, and short enough for a phone
+  if (touch) {
+    if (corner) hint = `Sides ${fmt(corner[0])} m and ${fmt(corner[1])} m`;
+    else if (draw) hint = '';
+    else if (tool === 'panels') hint = phone ? '' : 'Tap a panel to remove it. Tap a faded slot to put the panel back.';
+    else if (tool === 'area') hint = phone ? '' : 'Tap sheds or panel sets to pick them, or drag a box around them';
+    else if (shed && !design.blocks.some((b) => b.shedId === shed.id)) hint = phone ? 'Press “Add panels” to put panels on this roof' : 'Press “Add panel set”, then enter rows and columns';
+    else if (shed || keep) hint = 'Drag the orange handle to move it, or a corner dot to reshape it';
+    else if (picked) hint = `Drag the ${block ? 'set' : walk ? 'walkway' : 'item'} to move it`;
+    else if (group) hint = groupSheds ? 'Drag an orange handle to move them together' : 'Drag one of them to move them together';
+    else if (!design.sheds.length) hint = phone ? 'Press “Shed” to draw the first roof' : 'Press “Draw shed” to draw the first roof';
+    else hint = view === '2d' ? 'Tap a shed or its panels to edit them' : 'One finger turns, two move and zoom';
+  } else if (corner) hint = `Sides ${fmt(corner[0])} m and ${fmt(corner[1])} m`;
+
+  const saveState = status === 'conflict' ? 'Not saved: changed in another window' : status === 'saved' ? '✓ Saved' : status === 'saving' ? 'Saving…' : status === 'unsaved' ? 'Unsaved changes…' : <span title={saveErr}>Could not save. <button className="linkish" onClick={() => save(false)}>Retry</button></span>;
+  const drawBar = draw && touch ? <DrawBar kind={draw} rect={drawRect} info={drawInfo} onCancel={stopDraw} onUndo={() => scene.current?.engine()?.undoDrawPoint()} onFinish={() => scene.current?.engine()?.finishDraw()}
+    onAdd={() => { if (scene.current?.engine()?.addCorner()) navigator.vibrate?.(12); else setNotice('Move the map a little first: this corner is already set.'); }} /> : null;
+  const show3d = (v: '2d' | '3d') => { setView(v); if (v === '3d' && tool === 'area') setTool('select'); };
+  const typeShed = () => { stopDraw(); setShedMenu(false); setSel(null); setMulti([]); setTool('select'); setShedForm({ l: 40, w: 20, rot: 0, h: 6 }); setSheet('half'); };
+  const singles = () => { stopDraw(); setTool('panels'); setSel(null); setMulti([]); setSheet('closed'); };
+  const closeSheet = (s: SheetState) => { setSheet(s); if (s === 'closed') setShedForm(null); };
+
+  // phone: the bar above the tools, with what is selected and the things done to it most
+  const counted = (ids: string[]) => { const l = design.blocks.filter((b) => ids.includes(b.id)).map((b) => { const m = findModule(mods, b.moduleId), n = blockSlots(b, m, design).active.length; return { n, kw: (n * m.watt) / 1000 }; }); return { n: l.reduce((a, x) => a + x.n, 0), kw: l.reduce((a, x) => a + x.kw, 0) }; };
+  const pickBar = () => {
+    const more: PickAction = { icon: ICON.settings, label: 'Settings', onClick: () => setSheet('half') };
+    const move: PickAction = { icon: ICON.move, label: 'Move', on: pad, onClick: () => setPad((v) => !v) };
+    const copy: PickAction = { icon: ICON.copy, label: 'Copy', onClick: duplicate };
+    const bin: PickAction = { icon: ICON.bin, label: 'Delete', danger: true, onClick: () => setConfirmDel(true) };
+    const clear = () => { setSel(null); setMulti([]); setSheet('closed'); };
+    if (group) return <PickBar title={`${many.length} ${groupSheds ? 'sheds' : 'items'} selected`} note={`First: ${many[0].name}`} onClear={clear} actions={[{ icon: ICON.align, label: 'Line up', main: true, onClick: () => setSheet('half') }, move, ...(groupSheds ? [copy] : []), bin]} />;
+    if (block) {
+      const c = counted([block.id]);
+      return (
+        <PickBar title={block.name} note={`${c.n} panel${c.n === 1 ? '' : 's'} · ${fmt(c.kw)} kWp`} onClear={clear} actions={[move, copy, bin, more]}>
+          <div className="m-steps">
+            <Stepper key={`r${block.id}`} label="Rows" value={block.rows} min={1} max={200} onCommit={(v) => patchBlock(block.id, { rows: v })} />
+            <Stepper key={`c${block.id}`} label="Columns" value={block.cols} min={1} max={400} onCommit={(v) => patchBlock(block.id, { cols: v })} />
+          </div>
+        </PickBar>
+      );
+    }
+    if (shed) {
+      const c = counted(design.blocks.filter((b) => b.shedId === shed.id).map((b) => b.id));
+      return <PickBar title={shed.name} note={`${fmt(polyArea(shed.points), 0)} m² · ${c.n ? `${c.n} panel${c.n === 1 ? '' : 's'}` : 'no panels yet'}`} onClear={clear} actions={[{ icon: ICON.panels, label: 'Add panels', main: true, onClick: () => addPanels(shed.id) }, move, copy, bin, more]} />;
+    }
+    if (keep) return <PickBar title={keep.name} note={`${fmt(polyArea(keep.points), 0)} m² without panels`} onClear={clear} actions={[move, bin, more]} />;
+    const o = (obst || walk)!, list = obst ? 'obstructions' : 'walkways';
+    return <PickBar title={o.name} note={`${fmt(o.w)} × ${fmt(o.l)} m`} onClear={clear} actions={[move, { icon: ICON.turn, label: 'Turn 90°', onClick: () => patchObj(list, o.id, { rotation: (o.rotation + 90) % 360 }) }, copy, bin, more]} />;
+  };
+  const sideTitle = shedForm && !draw ? 'New shed by dimensions' : group ? `${many.length} ${groupSheds ? 'sheds' : 'items'} selected` : shed ? 'Shed settings' : keep ? 'No-panel area' : block ? 'Panel set settings' : walk ? 'Walkway settings' : obst ? 'Obstruction settings' : 'Design summary';
+
   return (
-    <div className="ed">
-      <div className="ed-top">
+    <div className={`ed${phone ? ' phone' : ''}${phone && sheet !== 'closed' ? ' open' : ''}`}>
+      {phone ? (
+        <PhoneTop title={project.name} sub={design.name} status={status === 'saved' ? <>Saved · {design.name}</> : status === 'error' ? 'Not saved' : saveState} onBack={() => go(`/designs/${id}`)}
+          onUndo={past.current.length ? undo : undefined} onRedo={future.current.length ? redo : undefined} view={view} onView={show3d}
+          more={[
+            { icon: ICON.cube, label: '3D view', note: 'Sun, shadows and shading maps', onClick: () => go(`/designs/${id}/view`) },
+            { icon: ICON.report, label: 'Report (PDF)', onClick: () => go(`/designs/${id}/report`) },
+          ]} />
+      ) : <div className="ed-top">
         <button className="ebtn" onClick={() => go(`/designs/${id}`)}>← Design summary</button>
         <span className="sep" />
         {settings?.company.logo && <img className="top-logo" src={settings.company.logo} alt={settings.company.name} />}
@@ -452,25 +537,25 @@ export default function Editor() {
         <button className="ebtn" onClick={undo} disabled={!past.current.length} title="Undo (Ctrl+Z)">↶ Undo</button>
         <button className="ebtn" onClick={redo} disabled={!future.current.length} title="Redo (Ctrl+Y)">↷ Redo</button>
         <span className="small" style={{ color: status === 'error' || status === 'conflict' ? '#ff9a9a' : 'var(--ed-muted)' }}>
-          {status === 'conflict' ? 'Not saved: changed in another window' : status === 'saved' ? '✓ Saved' : status === 'saving' ? 'Saving…' : status === 'unsaved' ? 'Unsaved changes…' : <span title={saveErr}>Could not save. <button className="linkish" onClick={() => save(false)}>Retry</button></span>}
+          {saveState}
         </span>
         <span className="grow" />
         <div className="eseg" style={{ width: 150 }}>
-          <button className={view === '2d' ? 'on' : ''} onClick={() => setView('2d')}>2D plan</button>
-          <button className={view === '3d' ? 'on' : ''} onClick={() => { setView('3d'); if (tool === 'area') setTool('select'); }}>3D</button>
+          <button className={view === '2d' ? 'on' : ''} onClick={() => show3d('2d')}>2D plan</button>
+          <button className={view === '3d' ? 'on' : ''} onClick={() => show3d('3d')}>3D</button>
         </div>
         <button className="ebtn" onClick={() => go(`/designs/${id}/view`)}>3D view ↗</button>
         <button className="ebtn primary" onClick={() => go(`/designs/${id}/report`)}>Report ↗</button>
-      </div>
+      </div>}
 
-      <div className="ed-tools">
+      {!phone && <div className="ed-tools">
         <div className="tools-label">1 · Roof</div>
         <button className={`tool ${draw === 'shed' || shedMenu ? 'on' : ''}`} onClick={() => { if (draw === 'shed') stopDraw(); else { setObMenu(false); setShedMenu((v) => !v); } }} title="Add a shed roof: as a rectangle, corner by corner, or from its dimensions"><I d="M3 11l9-6 9 6M5 10v9h14v-9M9 19v-5h6v5" />Draw shed</button>
         {shedMenu && (
           <div className="tool-sub">
             <button onClick={() => startDraw('shed', true)} title="Three clicks: two corners along one edge, then the far side">Rectangle</button>
             <button onClick={() => startDraw('shed')} title="Click every corner of the roof, for any shape">Corner by corner</button>
-            <button onClick={() => { stopDraw(); setShedMenu(false); setSel(null); setTool('select'); setShedForm({ l: 40, w: 20, rot: 0, h: 6 }); }} title="Type the length and width in metres">By dimensions</button>
+            <button onClick={typeShed} title="Type the length and width in metres">By dimensions</button>
           </div>
         )}
         <button className={`tool ${draw === 'keepout' ? 'on' : ''}`} onClick={() => (draw === 'keepout' ? stopDraw() : startDraw('keepout'))} title="Mark skylights, vents or any area that must stay free"><I d="M5 5h14v14H5zM5 5l14 14M19 5L5 19" />No-panel area</button>
@@ -491,13 +576,18 @@ export default function Editor() {
         <button className={`tool ${tool === 'select' && !draw ? 'on' : ''}`} onClick={() => { stopDraw(); setTool('select'); }}><I d="M5 3l14 7-6 2-2 6z" />Select</button>
         <button className={`tool ${tool === 'area' && !draw ? 'on' : ''}`} onClick={areaTool} disabled={!design.sheds.length && !design.blocks.length} title="Drag a box around sheds or panel sets, or click them one by one. Shift + drag does the same at any time."><I d="M4 8V5a1 1 0 0 1 1-1h3M11 4h2M16 4h3a1 1 0 0 1 1 1v3M4 11v2M4 16v3a1 1 0 0 0 1 1h3M11 11l9 4-4 1.5L14.5 20z" />Select several</button>
         <button className="tool" onClick={() => scene.current?.engine()?.fit()}><I d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />Fit to layout</button>
-      </div>
+      </div>}
 
-      <div className="ed-canvas">
+      <div className="ed-canvas" key="canvas">
         <SceneView ref={scene} lat={project.lat} lng={project.lng} plain={project.noMap} interactive picture={project.imagery}
           onPicture={(c) => { setProject((p) => (p ? { ...p, imagery: c } : p)); api(`/api/projects/${project.id}`, 'PATCH', { imagery: c }).catch(() => {}); }} design={design} mods={mods} results={res}
-          view={view} tool={tool} selected={sel} also={group ? multi : NO_PICKS} sun={sun} events={events} draw={draw} drawRect={drawRect} />
-        {notice && <div className="hint" role="status" style={{ bottom: 58, background: '#1f6b2ee6' }}>{notice}</div>}
+          view={view} tool={tool} selected={sel} also={group ? multi : NO_PICKS} sun={sun} events={events} draw={draw} drawRect={drawRect} aim={touch} />
+        {notice && <div className="hint note-ok" role="status">{notice}</div>}
+        {draw && touch && <Crosshair />}
+        {phone && <button className="m-float" onClick={() => scene.current?.engine()?.fit()} aria-label="Show the whole layout"><I d={ICON.fit} /></button>}
+        {phone && pad && (picked || group) && <MovePad onMove={nudge} onClose={() => setPad(false)} />}
+        {draw && touch && !phone && drawBar}
+        {phone && status === 'error' && <div className="m-warn" role="alert"><span>Your changes are not saved yet. {saveErr}</span><button className="ebtn" onClick={() => save(false)}>Try again</button></div>}
         {status === 'conflict' && (
           <div className="clash" role="alert">
             <b>This design was changed in another window or by another person.</b>
@@ -508,10 +598,10 @@ export default function Editor() {
             </div>
           </div>
         )}
-        <div className="hint">{hint}</div>
+        {hint && <div className="hint">{hint}</div>}
       </div>
 
-      <div className="ed-side">
+      <Side phone={phone} title={sideTitle} state={sheet} onState={closeSheet} key="side">
         {shedForm && !draw && (
           <>
             <h3>New shed by dimensions</h3>
@@ -530,7 +620,7 @@ export default function Editor() {
           onPanels={() => addPanels(shed.id)} onPick={(bid) => setSel({ kind: 'block', id: bid })} onClear={() => clearPanels(shed.id)} onKeepout={() => startDraw('keepout')} />}
         {keep && <KeepoutPanel key={keep.id} k={keep} patch={(p) => patchKeepout(keep.id, p)} onDelete={() => setConfirmDel(true)} />}
         {block && <BlockPanel key={block.id} b={block} design={design} mods={mods} patch={(p) => patchBlock(block.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)}
-          onPanelsTool={() => { setTool('panels'); setSel(null); }} onShed={() => block.shedId && setSel({ kind: 'shed', id: block.shedId })} />}
+          onPanelsTool={singles} onShed={() => block.shedId && setSel({ kind: 'shed', id: block.shedId })} />}
         {(obst || walk) && <BoxPanel key={(obst || walk)!.id} o={(obst || walk)!} walkway={!!walk} roof={shedUnder(design, (obst || walk)!.x, (obst || walk)!.z)?.name || ''} patch={(p) => patchObj(obst ? 'obstructions' : 'walkways', (obst || walk)!.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)} />}
         {groupSheds && <ShedsPanel sheds={many.map((m) => design.sheds.find((q) => q.id === m.p.id)!)} design={design} mods={mods} gap={shedGap} onGap={setShedGap} onArrange={doArrange}
           patch={(p) => patchSheds(many.map((m) => m.p.id), p)} onMatch={() => reshape(matchDirection(latest.current!, many.map((m) => m.p.id)), many.map((m) => m.p.id), `Turned to the direction of “${many[0].name}”.`)}
@@ -541,7 +631,7 @@ export default function Editor() {
             <h3>{many.length} items selected</h3>
             <div className="ed-sec"><div className="t">Selected</div>
               {many.map((m, i) => <div className="kv" key={m.p.kind + m.p.id}><span>{m.name}</span><b style={{ fontWeight: 400 }}>{i === 0 ? 'stays in place' : m.p.kind === 'block' ? 'panel set' : m.p.kind}</b></div>)}
-              <div style={{ color: 'var(--ed-muted)', fontSize: 12 }}>Ctrl + click an item on the map to add or remove it. Everything lines up with the first one in this list.</div>
+              <div style={{ color: 'var(--ed-muted)', fontSize: 12 }}>{touch ? `Press “${phone ? 'Select' : 'Select several'}” to add or take out items.` : 'Ctrl + click an item on the map to add or remove it.'} Everything lines up with the first one in this list.</div>
             </div>
             <div className="ed-sec"><div className="t">Line up edges</div>
               <div className="eseg" style={{ marginBottom: 7 }}>
@@ -610,7 +700,7 @@ export default function Editor() {
                   <div className="kv"><span>Specific generation</span><b>{fmt0(res.specific)} kWh/kWp/yr</b></div>
                   <div className="kv"><span>Performance ratio</span><b>{fmt(res.pr)} %</b></div>
                   <div className="kv"><span>Shadow-free time</span><b>{fmt(res.shadeFreePct)} %</b></div>
-                  {stale && <div className="ewarn">The layout changed after this calculation. Calculate again to update.</div>}
+                  {stale && <div className="ewarn">The layout, a module or a loss value changed after this calculation. Calculate again to update.</div>}
                 </>
               ) : <div style={{ color: 'var(--ed-muted)', fontSize: 13, marginBottom: 8 }}>Not calculated yet.</div>}
               {calcError && <div className="eerr">{calcError}</div>}
@@ -631,12 +721,50 @@ export default function Editor() {
             </>
           )}
         </div>
-      </div>
- {confirmDel && ((sel && picked) || group) && <Confirm title={group ? `Delete ${many.length} ${groupSheds ? 'sheds' : 'items'}?` : 'Delete this item?'}
+      </Side>
+
+      {phone && (
+        <div className="m-foot" key="foot">
+          {draw ? drawBar
+            : tool === 'panels' ? <ModeBar text="Tap a panel to remove it. Tap a faded slot to put it back." onDone={() => setTool('select')} />
+            : tool === 'area' ? <ModeBar text={group ? `${many.length} selected. Tap more, or press Done` : picked ? `“${picked.name}” selected. Tap the next one` : 'Tap sheds or panel sets to pick them, or drag a box around them'} onDone={() => setTool('select')} />
+            : <>
+              {(picked || group) && pickBar()}
+              <Dock items={[
+                { key: 'shed', icon: ICON.shed, label: 'Shed', menu: [
+                  { icon: ICON.rect, label: 'Rectangle', note: 'Two corners along one edge, then the far side', onClick: () => startDraw('shed', true) },
+                  { icon: ICON.corners, label: 'Corner by corner', note: 'For a roof of any shape', onClick: () => startDraw('shed') },
+                  { icon: ICON.size, label: 'By dimensions', note: 'Type the length and width', onClick: typeShed },
+                  { icon: ICON.none, label: 'No-panel area', note: 'Mark a part that must stay free', onClick: () => startDraw('keepout') },
+                ] },
+                { key: 'panels', icon: ICON.panels, label: 'Panels', menu: [
+                  { icon: ICON.panels, label: 'Add panel set', note: 'Rows and columns on a shed', onClick: () => addPanels() },
+                  { icon: ICON.single, label: 'Add / remove single panels', note: 'Tap the panels one by one', disabled: !design.blocks.length, onClick: singles },
+                ] },
+                { key: 'extras', icon: ICON.extras, label: 'Extras', menu: [
+                  ...(project.type === 'commercial' ? [
+                    { icon: ICON.skylight, label: 'Skylight', note: 'A clear roof sheet', onClick: () => addObstruction('skylight') },
+                    { icon: ICON.fan, label: 'Exhaust fan', note: 'A turbo ventilator', onClick: () => addObstruction('fan') },
+                  ] : []),
+                  { icon: ICON.box, label: 'Obstruction', note: 'A tank, parapet or room of any size', onClick: () => addObstruction('custom') },
+                  { icon: ICON.walkway, label: 'Walkway', onClick: addWalkway },
+                ] },
+                { key: 'several', icon: ICON.several, label: 'Select', disabled: !design.sheds.length && !design.blocks.length, onClick: areaTool },
+                { key: 'summary', icon: ICON.summary, label: 'Summary', onClick: () => { setSel(null); setMulti([]); setSheet('half'); } },
+              ]} />
+            </>}
+        </div>
+      )}
+      {confirmDel && ((sel && picked) || group) && <Confirm title={group ? `Delete ${many.length} ${groupSheds ? 'sheds' : 'items'}?` : 'Delete this item?'}
         text={`${group ? many.slice(0, 6).map((m) => `“${m.name}”`).join(', ') + (many.length > 6 ? ` and ${many.length - 6} more` : '') : `“${picked!.name}”`} will be removed from the design${shed || groupSheds ? ', together with the panels, obstructions and walkways on the roof' : ''}. You can bring ${group ? 'them' : 'it'} back with Undo.`}
         action="Delete" onYes={removeSelected} onNo={() => setConfirmDel(false)} />}
     </div>
   );
+}
+
+// The settings: a column at the side, or on a phone a panel that is pulled up from the bottom.
+function Side({ phone, title, state, onState, children }: { phone: boolean; title: string; state: SheetState; onState: (s: SheetState) => void; children: ReactNode }) {
+  return phone ? <Sheet className="ed-side" title={title} state={state} onState={onState}>{children}</Sheet> : <div className="ed-side">{children}</div>;
 }
 
 function Head({ name, onName, onDuplicate, onDelete }: { name: string; onName: (s: string) => void; onDuplicate?: () => void; onDelete: () => void }) {
@@ -714,7 +842,7 @@ function ShedPanel({ s, design, mods, patch, onDelete, onPanels, onPick, onClear
   const sets = design.blocks.filter((x) => x.shedId === s.id).map((b) => { const m = findModule(mods, b.moduleId); return { b, m, n: blockSlots(b, m, design).active.length }; });
   const total = sets.reduce((t, x) => t + x.n, 0);
   const kwp = sets.reduce((t, x) => t + (x.n * x.m.watt) / 1000, 0);
-  const cover = sets.reduce((t, x) => t + x.n * x.m.length * x.m.width, 0);
+  const cover = sets.reduce((t, x) => t + x.n * x.m.length * x.m.width, 0) * Math.cos(((s.tilt || 0) * Math.PI) / 180); // seen from above, as the roof area is
   const sides = edgeLengths(s.points);
   const tilt = s.tilt || 0, az = s.slopeAz ?? shedAzimuth(s);
   return (

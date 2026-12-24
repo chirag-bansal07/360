@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import ShareDialog from '@/components/ShareDialog';
 import SceneView, { SceneHandle } from '@/components/SceneView';
@@ -28,6 +28,13 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
   const now = sharedAt || opened;
   const [CREDIT, setCredit] = useState('Imagery © Esri, Maxar, Earthstar Geographics');
   const ready = !!design && !!project;
+  // on a phone the A4 pages are shown smaller, so a whole page fits the width; the PDF is not affected
+  const [fit, setFit] = useState(1);
+  useEffect(() => {
+    const size = () => setFit(Math.min(1, (document.documentElement.clientWidth - 16) / 794));
+    size(); window.addEventListener('resize', size);
+    return () => window.removeEventListener('resize', size);
+  }, []);
   const resKey = design?.results?.calculatedAt || '';
 
   // draw the layout pictures once the satellite image has loaded
@@ -107,17 +114,17 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
   return (
     <>
       <div className="report-bar no-print">
-        {!share && <Link className="btn sm" href={`/designs/${id}`}>← Design summary</Link>}
+        {!share && <Link className="btn sm" href={`/designs/${id}`} aria-label="Back to the design summary">←<span className="wide-only"> Design summary</span></Link>}
         <b>{project.name} · {design.name}</b>
         <span className="grow" />
         {!share && r && <button className="btn sm" disabled={calcBusy} onClick={() => calculate()}>{calcBusy ? 'Calculating…' : 'Recalculate'}</button>}
-        {!share && r && <button className="btn sm" disabled={stale} title={stale ? 'Recalculate first, so the shared report matches the layout' : 'Get a link to this report'} onClick={() => save().then((t) => setLink(`${window.location.origin}/report/${t}`)).catch((e) => setSaveErr(e.message))}>Share</button>}
-        <button className="btn primary" disabled={!r || !pics} onClick={() => { if (!share) save().catch(() => {}); window.print(); }}>⬇ Download PDF</button>
+        {!share && r && <button className="btn sm" disabled={stale} title={stale ? 'Press Recalculate first: something changed after the last calculation' : 'Get a link to this report'} onClick={() => save().then((t) => setLink(`${window.location.origin}/report/${t}`)).catch((e) => setSaveErr(e.message))}>Share</button>}
+        <button className="btn primary" disabled={!r || !pics || stale} title={stale ? 'Press Recalculate first: something changed after the last calculation' : undefined} onClick={() => { if (!share) save().catch(() => {}); window.print(); }}>⬇ <span className="wide-only">Download </span>PDF</button>
       </div>
-      <div className="no-print" style={{ background: '#8792a2', padding: '14px 24px 0', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
+      <div className="no-print" style={{ background: '#8792a2', padding: '14px min(24px, 3vw) 0', display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
         {calcError && <div className="error" style={{ width: '210mm', maxWidth: '100%', margin: 0 }}>{calcError}</div>}
         {saveErr && <div className="error" style={{ width: '210mm', maxWidth: '100%', margin: 0 }}>The report could not be saved for sharing: {saveErr}</div>}
-        {!share && r && stale && <div className="note" style={{ width: '210mm', maxWidth: '100%' }}>The layout changed after the last calculation. Press Recalculate so the report matches the layout.</div>}
+        {!share && r && stale && <div className="note" style={{ width: '210mm', maxWidth: '100%', background: '#fff3dc', color: '#7a4200' }}>The layout, a module or a loss value changed after the last calculation. Press Recalculate, then download or share the report.</div>}
         {r && <div className="okmsg" style={{ width: '210mm', maxWidth: '100%', background: '#fff', color: '#1d1d1f', borderRadius: 10, padding: '10px 14px' }}>“Download PDF” opens the print window. Choose <b>Save as PDF</b>, layout <b>Portrait</b>, paper <b>A4</b>, margins <b>None</b>, and tick <b>Background graphics</b>.</div>}
       </div>
       {/* hidden canvas used only to draw the pictures */}
@@ -133,7 +140,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
           {t.modules === 0 ? <Link className="btn primary" href={`/designs/${id}/edit`}>Open the editor</Link> : <button className="btn primary" disabled={calcBusy} onClick={() => calculate()}>{calcBusy ? 'Calculating…' : 'Calculate generation'}</button>}
         </div></div></div>
       ) : (
-        <div className="report-wrap">
+        <div className="report-wrap" style={{ '--fit': fit } as CSSProperties}>
           {/* 1 cover */}
           <section className="rp cover">
             <div className="rp-cover-top">
@@ -182,7 +189,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
               <thead><tr><th>Item</th><th>Description</th><th>Quantity</th></tr></thead>
               <tbody>
                 {t.byModule.map((m, i) => <tr key={i}><td className="key">{i === 0 ? 'Modules' : ''}</td><td>{m.name}</td><td>{fmt0(m.qty)}</td></tr>)}
-                <tr><td className="key">Inverters</td><td>{design.inverter.name || 'Inverter'} ({fmt(design.inverter.kw, 0)} kW)</td><td>{design.inverter.qty}</td></tr>
+                <tr><td className="key">Inverters</td><td>{design.inverter.name || 'Inverter'} ({design.inverter.kw.toLocaleString('en-IN', { maximumFractionDigits: 2 })} kW)</td><td>{design.inverter.qty}</td></tr>
                 {t.byStructure.map((s, i) => <tr key={`s${i}`}><td className="key">{i === 0 ? 'Structure' : ''}</td><td>{s.name}</td><td>{fmt0(s.qty)} modules</td></tr>)}
                 <tr><td className="key">Walkways</td><td>{design.walkways.length ? `${design.walkways.length} walkway${design.walkways.length > 1 ? 's' : ''}` : 'None'}</td><td>{design.walkways.length ? `${fmt(t.walkwayLength)} m` : '-'}</td></tr>
               </tbody>

@@ -30,6 +30,7 @@ if (cmd === 'list') {
     if (!made.length) stop(`"${login}" already exists. Nothing was changed.`);
   } else {
     const done = await sql`update users set pass = ${hash(first)}, must_change = true, sv = sv + 1, failed = 0, locked_until = null where email = ${login} returning id`;
+    await sql`delete from rate_limits where key = ${'login:' + login} or starts_with(key, ${'login:' + login + ':'})`.catch(() => {}); // a pause after wrong passwords ends too
     if (!done.length) stop(`There is no account "${login}". Nothing was changed.`);
   }
   console.log(`${cmd === 'create' ? 'Account made' : 'Password reset'}: ${login}\nFirst password: ${given ? '(the one you gave)' : first}\nIt must be replaced at the first sign-in.`);

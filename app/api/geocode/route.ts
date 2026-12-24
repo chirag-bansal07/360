@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 // Place search and address lookup through OpenStreetMap Nominatim (free, light use only).
 export const GET = guard(async function GET(req: Request) {
   const u = new URL(req.url);
-  const q = (u.searchParams.get('q') || '').trim(), lat = u.searchParams.get('lat'), lng = u.searchParams.get('lng');
+  const q = (u.searchParams.get('q') || '').trim().slice(0, 300), lat = u.searchParams.get('lat'), lng = u.searchParams.get('lng');
   if (!(await searchAllowed())) return fail('Too many searches in a short time. Wait a few minutes and try again.', 429);
   try {
     if (q) return json(await findPlace(q));

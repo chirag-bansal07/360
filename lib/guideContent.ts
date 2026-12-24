@@ -15,12 +15,12 @@ export type Part =
 export type Section = { id: string; title: string; lead: string; parts: Part[] };
 
 // Shown on the cover. Raise the edition when the guide is published again with changes.
-export const EDITION = { number: 'Edition 1.1', date: 'December 2026' };
+export const EDITION = { number: 'Edition 1.2', date: 'December 2026' };
 
 // The chapters, and the sections in each, in reading order.
 export const CHAPTERS: { title: string; ids: string[] }[] = [
   { title: 'Getting started', ids: ['start', 'signin', 'company', 'dashboard'] },
-  { title: 'Designing the plant', ids: ['create', 'editor', 'sheds', 'several', 'keepout', 'panels', 'extras', 'saving'] },
+  { title: 'Designing the plant', ids: ['create', 'editor', 'sheds', 'several', 'keepout', 'panels', 'extras', 'phone', 'saving'] },
   { title: 'Checking the result', ids: ['sun', 'generation', 'view'] },
   { title: 'Reports and sharing', ids: ['check', 'report', 'share'] },
   { title: 'Reference', ids: ['settings', 'accuracy', 'privacy', 'keys', 'glossary', 'faq'] },
@@ -44,7 +44,7 @@ export const SECTIONS: Section[] = [
         'Press **Calculate generation**.',
         'Open the **Report** and press **Download PDF**, or press **Share** to send a link.',
       ] },
-      { kind: 'tip', title: 'What you need', text: 'A computer with a mouse and a current version of Chrome, Edge, Firefox or Safari. Sheds are drawn by clicking corners, so a mouse is much easier than a phone screen.' },
+      { kind: 'tip', title: 'What you need', text: 'A computer, tablet or phone with a current version of Chrome, Edge, Firefox or Safari. This guide shows the screens of a computer. What is different on a phone is under **On a phone or tablet**.' },
     ],
   },
   {
@@ -99,6 +99,7 @@ export const SECTIONS: Section[] = [
       { kind: 'shot', id: 'create-map', caption: 'New project: Find on the map', notes: [
         { t: 'Two ways to start', d: 'Choose **Find on the map** or **Shed dimensions (no map)**.' },
         { t: 'Location', d: 'Paste a Google Maps link, paste coordinates such as 28.36257, 76.92095, or type a place name. Then press **Find**.' },
+        { t: 'Use my live location', d: 'For when you stand at the site. Allow the browser to use your location, and the pin goes to where you are.' },
         { t: 'Project details', d: 'The project name and client name are required. The display address is the one printed in the report.' },
         { t: 'Map', d: 'Drag the pin, or click the map, until the pin is exactly on the roof.' },
         { t: 'Create project', d: 'Opens the project page. Press **Add new design** or the pencil to start drawing.' },
@@ -251,6 +252,28 @@ export const SECTIONS: Section[] = [
         { t: 'Details', d: 'Type the exact size, height, rotation and position.' },
       ] },
       { kind: 'tip', title: 'Neighbouring buildings and trees', text: 'Add a custom obstruction on open ground beside the shed, with its real height. Its shadow is then included in the generation.' },
+    ],
+  },
+  {
+    id: 'phone', title: 'On a phone or tablet', lead: 'Everything works by touch. On a phone, the tools are along the bottom of the screen and the details open as a panel.',
+    parts: [
+      { kind: 'shot', id: 'phone', side: true, caption: 'Drawing a shed on a phone', notes: [
+        { t: 'Undo, 2D and 3D', d: 'The three dots open the 3D view and the report.' },
+        { t: 'Crosshair', d: 'It stays in the middle. Move the map under it until it is exactly on a corner of the roof.' },
+        { t: 'Set first corner', d: 'Fixes the corner under the crosshair. Move the map to the next corner and press **Add corner**. **Undo** takes back the last one.' },
+      ] },
+      { kind: 'table', head: ['To do this', 'Use your fingers like this'], rows: [
+        ['Move the map', 'Drag with one finger. In 3D, one finger turns the view'],
+        ['Zoom', 'Pinch with two fingers. In 3D, two fingers also move the view'],
+        ['Select a shed, a panel set or another item', 'Tap it'],
+        ['Move a shed', 'Select it, then drag the round orange handle in its middle'],
+        ['Move a panel set or an obstruction', 'Select it, then drag it'],
+        ['Move by exact steps', 'Select the item, press **Move** and use the arrows'],
+        ['Correct a corner', 'Select the shed, then drag an orange corner dot. A magnifier shows what is under your finger'],
+        ['Change rows and columns', 'Select the panel set and press **−** or **+**, or type the number'],
+        ['Select several sheds', 'Press **Select**, tap each shed, then press **Done**'],
+        ['See the totals and calculate', 'Press **Summary**'],
+      ] },
     ],
   },
   {

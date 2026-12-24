@@ -25,7 +25,9 @@ export type EngineEvents = {
   onHover?: (h: { action: 'remove' | 'add'; x: number; y: number } | null) => void;
   onAzimuth?: (deg: number) => void;
   onVertexMove?: (kind: DrawKind, id: string, index: number, x: number, z: number) => void;
-  onDraw?: (info: { kind: DrawKind; points: Pt[]; cursor: Pt | null } | null) => void;
+  // closing: the next corner would land on the first one and finish the outline
+  onDraw?: (info: { kind: DrawKind; points: Pt[]; cursor: Pt | null; closing?: boolean } | null) => void;
+  onCorner?: (sides: [number, number] | null) => void; // a corner is being dragged: the lengths of its two sides now
   onDrawDone?: (kind: DrawKind, points: Pt[]) => void;
   // solar: set when a Google Solar API picture exists for the site; shown = it is the picture in use
   onImagery?: (info: { credit: string; warning: string; provider: string; zoom: number; solar?: { shown: boolean } }) => void;
@@ -179,6 +181,7 @@ export class Engine {
   private mods: ModuleSpec[] = [];
   private results: Results | null = null;
   private orthoSize = 80;
+  private lastH = 0; // height of the canvas the plan was last sized for
   private dirty = true;
   private shadowDirty = true;
   private raf = 0;
@@ -196,15 +199,21 @@ export class Engine {
   private movers: THREE.Mesh[] = [];
   private labels: THREE.Object3D[] = [];
   private area: null | { x: number; y: number; el: HTMLDivElement } = null;
-  private down: { x: number; y: number } | null = null;
+  private down: { x: number; y: number; slop: number } | null = null; // slop = how far it may move and still count as a click or tap
+  private readonly coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches; // phone or tablet: bigger handles, lighter graphics
+  private fingers = new Map<number, { x: number; y: number }>(); // fingers on the screen now
+  private replay = false; // a press is being handed over to the camera controls
+  private aimDue = false; // the crosshair is over another place than the drawing knows
+  private glide: null | { x: number; z: number; from: number; done: number } = null; // the map is sliding this far
+  private loupe: HTMLCanvasElement | null = null; // enlarged view beside the finger while a corner is dragged
   private handles: THREE.Mesh[] = [];
-  private vdrag: null | { mesh: THREE.Mesh; y: number } = null;
-  private draw: null | { kind: DrawKind; pts: Pt[]; cursor: Pt | null; rect: boolean } = null;
+  private vdrag: null | { mesh: THREE.Mesh; y: number; ox: number; oz: number; touch: boolean } = null; // ox, oz = from the finger to the corner
+  private draw: null | { kind: DrawKind; pts: Pt[]; cursor: Pt | null; rect: boolean; aim: boolean } = null;
   private drawGroup = new THREE.Group();
 
   constructor(private el: HTMLElement, private opts: { lat: number; lng: number; interactive: boolean; plain?: boolean; share?: string; picture?: 'auto' | 'solar' | 'tiles'; ground?: { span: number; x: number; z: number } }, private events: EngineEvents = {}) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.coarse ? 2 : 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false; // shadows are redrawn only when the layout or the sun changes, not on every camera move
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -220,7 +229,7 @@ export class Engine {
     this.ground.rotation.x = -Math.PI / 2;
     this.ground.receiveShadow = true;
     this.scene.add(this.ground, this.ambient, this.sunLight, this.sunLight.target, this.content, this.drawGroup);
-    this.sunLight.shadow.mapSize.set(4096, 4096);
+    this.sunLight.shadow.mapSize.setScalar(this.coarse ? 2048 : 4096);
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.04;
 
@@ -236,18 +245,24 @@ export class Engine {
     dom.addEventListener('pointerup', this.onUp);
     dom.addEventListener('pointercancel', this.onCancel);
     dom.addEventListener('pointerleave', () => this.events.onHover?.(null));
-    dom.addEventListener('dblclick', () => { if (this.draw) this.finishDraw(); });
-    this.ro = new ResizeObserver(() => this.resize());
+    // phones take the graphics memory away from an app in the background; what was drawn is gone when they give it back
+    dom.addEventListener('webglcontextrestored', () => { this.shadowDirty = true; this.dirty = true; });
+    dom.addEventListener('dblclick', () => { if (this.draw && !this.draw.aim) this.finishDraw(); });
+    // a new size empties the canvas: it is drawn again at once, so opening a panel does not make the map blink
+    this.ro = new ResizeObserver(() => { this.resize(); this.aimDue = true; this.sizeMarks(); this.renderer.render(this.scene, this.camera); });
     this.ro.observe(el);
     this.resize();
     const loop = () => {
       if (this.disposed) return;
       this.raf = requestAnimationFrame(loop);
+      if (this.glide) this.slide();
+      if (this.aimDue) { this.aimDue = false; this.aimMoved(); }
       if (this.dirty) {
         this.dirty = false;
         if (this.shadowDirty) { this.shadowDirty = false; this.renderer.shadowMap.needsUpdate = true; }
         this.sizeMarks();
         this.renderer.render(this.scene, this.camera);
+        if (this.vdrag?.touch) this.drawLoupe();
       }
     };
     loop();
@@ -306,7 +321,7 @@ export class Engine {
     const t = tileXY(lat, lng, zoom);
     const x0 = Math.round(t.x + want.x / (256 * mpp) - n / 2), y0 = Math.round(t.y + want.z / (256 * mpp) - n / 2);
     // tiles are collected at their own size in "src", then enlarged and sharpened into the picture on the ground
-    const up = Math.max(1, Math.min(3, Math.floor(4096 / (n * 256))));
+    const up = Math.max(1, Math.min(3, Math.floor((this.coarse ? 3072 : 4096) / (n * 256))));
     const src = document.createElement('canvas');
     src.width = src.height = n * 256;
     const sg = src.getContext('2d', { willReadFrequently: true })!;
@@ -494,7 +509,7 @@ export class Engine {
       pts.forEach(([x, z], index) => {
         const h = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: '#ff8a00', depthTest: false }));
         h.position.set(x, y(x, z), z); h.renderOrder = 8;
-        h.userData = { vertex: { kind, id, index }, ref: { kind, id }, px: 6.5, most: 1.2 };
+        h.userData = { vertex: { kind, id, index }, ref: { kind, id }, px: this.coarse ? 11 : 6.5, most: this.coarse ? 2.4 : 1.2 };
         this.content.add(h); this.handles.push(h);
       });
     };
@@ -507,7 +522,7 @@ export class Engine {
       if (!this.textures.move) this.textures.move = moveTexture();
       const h = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshBasicMaterial({ map: this.textures.move, transparent: true, depthTest: false }));
       h.rotation.x = -Math.PI / 2; h.position.set(cx, y(cx, cz) + 0.3, cz); h.renderOrder = 8;
-      h.userData = { sel: ref, ref, px: 17, most };
+      h.userData = { sel: ref, ref, px: this.coarse ? 23 : 17, most: this.coarse ? most * 1.5 : most };
       this.content.add(h); this.movers.push(h);
     };
     for (const sh of d.sheds || []) {
@@ -693,7 +708,7 @@ export class Engine {
       c.screenSpacePanning = false; c.maxPolarAngle = 1.5; c.minDistance = 3; c.maxDistance = 1500;
     }
     c.addEventListener('change', () => {
-      this.dirty = true;
+      this.dirty = true; this.aimDue = true;
       this.events.onAzimuth?.(this.view === '3d' ? THREE.MathUtils.radToDeg(c.getAzimuthalAngle()) : 0);
     });
     this.controls = c;
@@ -720,17 +735,24 @@ export class Engine {
     this.events.onAzimuth?.(v === '3d' ? THREE.MathUtils.radToDeg(this.controls.getAzimuthalAngle()) : 0);
   }
 
-  fit() {
-    const b = designBounds(this.design || ({ blocks: [], obstructions: [], walkways: [] } as any), this.mods);
+  // Shows the whole layout, or only the outline that is given.
+  fit(only?: Pt[]) {
+    const xs = only?.map((p) => p[0]) || [], zs = only?.map((p) => p[1]) || [], x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    const b = only?.length ? { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, size: Math.max(x1 - x0, z1 - z0, 10), w: Math.max(x1 - x0, 6), h: Math.max(z1 - z0, 6), empty: false }
+      : designBounds(this.design || ({ blocks: [], obstructions: [], walkways: [] } as any), this.mods);
     const size = b.empty ? 70 : b.size * 1.5 + 12;
+    const a = Math.max(this.el.clientWidth, 10) / Math.max(this.el.clientHeight, 10), tall = a < 1; // a phone held upright: the width decides
+    this.glide = null;
     this.controls.target.set(b.cx, 0, b.cz);
     if (this.view === '2d') {
-      this.orthoSize = size; this.ortho.zoom = 1;
+      this.orthoSize = tall ? Math.max(b.h * 1.25 + 8, (b.w * 1.25 + 8) / a) : size; this.ortho.zoom = 1;
       this.ortho.position.set(b.cx, 600, b.cz);
       this.ortho.lookAt(b.cx, 0, b.cz);
     } else {
-      this.persp.position.set(b.cx, size * 0.7, b.cz + size * 0.85);
+      const k = tall ? Math.min(0.85 / a, 2.4) : 1;
+      this.persp.position.set(b.cx, size * 0.7 * k, b.cz + size * 0.85 * k);
     }
+    this.lastH = 0; // the size just worked out is for the canvas as it is now
     this.resize();
     this.controls.update();
     this.dirty = true;
@@ -743,6 +765,9 @@ export class Engine {
     this.renderer.setSize(w, h);
     const a = w / h;
     this.persp.aspect = a; this.persp.updateProjectionMatrix();
+    // touch screens: bars and panels come and go below the map; the plan keeps its scale meanwhile, as maps do
+    if (this.coarse && this.lastH > 50 && h > 50) this.orthoSize *= h / this.lastH;
+    this.lastH = h;
     const half = this.orthoSize / 2;
     this.ortho.left = -half * a; this.ortho.right = half * a; this.ortho.top = half; this.ortho.bottom = -half;
     this.ortho.updateProjectionMatrix();
@@ -761,6 +786,27 @@ export class Engine {
     // panels, obstructions and walkways win over the shed or no-panel area they sit on
     const flat = (h: THREE.Intersection) => { const k = h.object.userData.sel?.kind; return k === 'shed' || k === 'keepout'; };
     return hits.find((h) => !flat(h)) || hits[0] || null;
+  }
+  // A finger is wider than the gap between two panels, or than a walkway or a fan: when it lands just beside one, that one is meant.
+  private pickTouch(e: PointerEvent) {
+    const hit = this.pick(e), kind = hit?.object.userData.sel?.kind;
+    if (hit && kind !== 'shed' && kind !== 'keepout') return hit;
+    for (const [far, kinds] of [[4, ['block', 'obstruction', 'walkway']], [13, ['obstruction', 'walkway']]] as [number, string[]][]) for (let i = 0; i < 8; i++) {
+      const a = ((i + 0.5) * Math.PI) / 4, near = this.pick({ clientX: e.clientX + Math.cos(a) * far, clientY: e.clientY + Math.sin(a) * far } as PointerEvent);
+      if (near && kinds.includes(near.object.userData.sel?.kind)) return near;
+    }
+    return hit;
+  }
+  // The corner dot or move handle nearest to a finger, within reach of it.
+  private nearMark(e: PointerEvent, reach = 28): THREE.Mesh | null {
+    const r = this.renderer.domElement.getBoundingClientRect(), p = new THREE.Vector3();
+    let best: THREE.Mesh | null = null, least = reach;
+    for (const m of [...this.handles, ...this.movers]) {
+      m.getWorldPosition(p).project(this.camera);
+      const far = Math.hypot(r.left + ((p.x + 1) / 2) * r.width - e.clientX, r.top + ((1 - p.y) / 2) * r.height - e.clientY);
+      if (far < least) { least = far; best = m; }
+    }
+    return best;
   }
   // Point under the pointer on the level plane at height y (0 = the ground).
   private groundPoint(e: PointerEvent, y = 0) {
@@ -791,11 +837,64 @@ export class Engine {
 
   // ---------- drawing an outline by clicking its corners ----------
   // rect: the outline is a rectangle set with three clicks: two corners along one edge, then the far side
-  startDraw(kind: DrawKind, rect = false) {
-    this.draw = { kind, pts: [], cursor: null, rect };
+  // aim: for touch screens. The corner is not where the finger is (which would hide it) but under a crosshair that stays in
+  // the middle of the map: the map is moved below it and addCorner() sets the corner. A tap brings that place under the crosshair.
+  startDraw(kind: DrawKind, rect = false, aim = false) {
+    this.draw = { kind, pts: [], cursor: null, rect, aim };
     this.renderer.domElement.style.cursor = 'crosshair';
     this.redrawPreview();
-    this.events.onDraw?.({ kind, points: [], cursor: null });
+    this.tellDraw();
+    if (aim) this.aimDue = true;
+  }
+  private tellDraw() {
+    const d = this.draw;
+    if (!d) return;
+    const c = d.cursor, closing = !d.rect && d.pts.length >= 3 && !!c && Math.hypot(c[0] - d.pts[0][0], c[1] - d.pts[0][1]) < this.closeRadius();
+    this.events.onDraw?.({ kind: d.kind, points: [...d.pts], cursor: c, closing });
+  }
+  private aimMoved() {
+    if (!this.draw?.aim) return;
+    this.camera.updateMatrixWorld();
+    this.ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+    this.draw.cursor = p ? [p.x, p.z] : null;
+    this.redrawPreview();
+    this.tellDraw();
+  }
+  // Sets a corner under the crosshair. False when there is no ground there or it is the corner just set.
+  addCorner(): boolean {
+    if (!this.draw?.aim) return false;
+    if (this.glide) { this.shiftView(this.glide.x * (1 - this.glide.done), this.glide.z * (1 - this.glide.done)); this.glide = null; }
+    this.aimMoved();
+    const c = this.draw.cursor;
+    return !!c && this.placeCorner(c[0], c[1]);
+  }
+  private placeCorner(x: number, z: number): boolean {
+    const d = this.draw!, pt: Pt = [Math.round(x * 100) / 100, Math.round(z * 100) / 100];
+    if (!d.rect && d.pts.length >= 3 && Math.hypot(pt[0] - d.pts[0][0], pt[1] - d.pts[0][1]) < this.closeRadius()) return this.finishDraw();
+    const last = d.pts[d.pts.length - 1];
+    if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.05) return false; // second click of a double-click
+    if (d.rect && d.pts.length === 2) { // third click: the far side of the rectangle
+      d.pts = this.rectFrom(d.pts[0], d.pts[1], pt); d.rect = false;
+      return this.finishDraw();
+    }
+    d.pts.push(pt);
+    if (!d.aim) d.cursor = pt;
+    this.redrawPreview();
+    this.tellDraw();
+    return true;
+  }
+  private shiftView(dx: number, dz: number) {
+    this.controls.target.x += dx; this.controls.target.z += dz;
+    this.camera.position.x += dx; this.camera.position.z += dz;
+    this.controls.update();
+    this.dirty = true; this.aimDue = true;
+  }
+  private slide() {
+    const g = this.glide!, t = Math.min(1, (performance.now() - g.from) / 200), k = 1 - (1 - t) ** 3;
+    this.shiftView(g.x * (k - g.done), g.z * (k - g.done));
+    g.done = k;
+    if (t >= 1) this.glide = null;
   }
   cancelDraw() {
     if (!this.draw) return;
@@ -818,7 +917,7 @@ export class Engine {
     if (!this.draw || !this.draw.pts.length) return;
     this.draw.pts.pop();
     this.redrawPreview();
-    this.events.onDraw?.({ kind: this.draw.kind, points: [...this.draw.pts], cursor: this.draw.cursor });
+    this.tellDraw();
   }
   // The rectangle on the edge a-b that reaches as far across as point c.
   private rectFrom(a: Pt, b: Pt, c: Pt): Pt[] {
@@ -827,8 +926,22 @@ export class Engine {
     return [a, b, [r(b[0] + nx * w), r(b[1] + nz * w)], [r(a[0] + nx * w), r(a[1] + nz * w)]];
   }
   private closeRadius() { // metres that count as "clicked the first corner again"
-    if (this.view === '2d') return Math.max((this.orthoSize / Math.max(this.ortho.zoom, 0.01) / Math.max(this.el.clientHeight, 1)) * 14, 0.15);
+    if (this.view === '2d') return Math.max((this.orthoSize / Math.max(this.ortho.zoom, 0.01) / Math.max(this.el.clientHeight, 1)) * (this.draw?.aim ? 18 : 14), 0.15);
     return 0.8;
+  }
+  // An outline as it is being drawn. On a touch screen it is a band about 3 pixels wide: a hairline is lost on a satellite picture.
+  private band(v: THREE.Vector3[], color: string): THREE.Object3D {
+    if (!this.coarse || this.view !== '2d') return new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color, depthTest: false }));
+    const half = (this.orthoSize / Math.max(this.ortho.zoom, 0.01) / Math.max(this.el.clientHeight, 1)) * 1.6, at: number[] = [];
+    for (let i = 1; i < v.length; i++) {
+      const a = v[i - 1], b = v[i], len = Math.hypot(b.x - a.x, b.z - a.z);
+      if (len < 1e-6) continue;
+      const ux = ((b.x - a.x) / len) * half, uz = ((b.z - a.z) / len) * half; // the ends reach out a little, so corners close
+      const p = [a.x - ux - uz, a.z - uz + ux], q = [b.x + ux - uz, b.z + uz + ux], r = [b.x + ux + uz, b.z + uz - ux], s = [a.x - ux + uz, a.z - uz - ux];
+      for (const [x, z] of [p, q, r, p, r, s]) at.push(x, a.y, z);
+    }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, depthTest: false, side: THREE.DoubleSide }));
   }
   private redrawPreview() {
     this.drawGroup.traverse((o: any) => { o.geometry?.dispose(); o.material?.dispose(); });
@@ -839,7 +952,7 @@ export class Engine {
       const pts = d.rect && d.pts.length === 2 && d.cursor ? this.rectFrom(d.pts[0], d.pts[1], d.cursor) : [...d.pts, ...(d.cursor ? [d.cursor] : [])];
       const v = pts.map(([x, z]) => new THREE.Vector3(x, 0.3, z));
       if (pts.length >= 3) v.push(v[0].clone());
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(v), new THREE.LineBasicMaterial({ color, depthTest: false }));
+      const line = this.band(v, color);
       line.renderOrder = 9;
       this.drawGroup.add(line);
       const r = Math.max(this.closeRadius() * 0.45, 0.2);
@@ -852,9 +965,100 @@ export class Engine {
     this.dirty = true;
   }
 
+  // ---------- touch ----------
+  // One finger moves the map (or turns the 3D view), two fingers always move and zoom, a tap selects. Only an item that is
+  // selected already can be dragged, and a shed only by its round handle, so moving the map never moves the layout.
+  private touchDown(e: PointerEvent) {
+    const mark = this.nearMark(e);
+    if (mark?.userData.vertex) {
+      const y = mark.position.y, gp = this.groundPoint(e, y);
+      this.vdrag = { mesh: mark, y, ox: gp ? mark.position.x - gp.x : 0, oz: gp ? mark.position.z - gp.z : 0, touch: true };
+      this.controls.enabled = false;
+      this.renderer.domElement.setPointerCapture(e.pointerId);
+      this.showLoupe(e.clientX, e.clientY);
+      this.reshapePreview();
+      return;
+    }
+    const hit = mark ? null : this.pickTouch(e), sel = (mark || hit?.object)?.userData.sel as Item | undefined;
+    if (!sel || (!mark && (sel.kind === 'shed' || sel.kind === 'keepout'))) return;
+    const group = this.also.length > 1 && this.also.some((a) => sameItem(a, sel));
+    if (!group && !(this.selected && sameItem(this.selected, sel))) return;
+    const gy = Math.max(mark ? mark.position.y : hit!.point.y, 0), gp = this.groundPoint(e, gy);
+    if (!gp) return;
+    const at = this.placeOf(sel);
+    this.drag = { items: group ? [...this.also] : [sel], objs: [], bx: at.x, bz: at.z, gx: gp.x, gz: gp.z, gy, dx: 0, dz: 0, moved: false };
+    this.collapse = group && !mark ? sel : null;
+    this.controls.enabled = false;
+    this.renderer.domElement.setPointerCapture(e.pointerId);
+  }
+  // A second finger came down: whatever the first one was doing is put back, and both now move and zoom the map.
+  private pinch() {
+    const busy = this.drag || this.vdrag || this.area, first = [...this.fingers][0];
+    this.letGo();
+    if (!busy || !first) return;
+    this.replay = true; // the camera controls never saw the first finger: tell them about it
+    this.renderer.domElement.dispatchEvent(new PointerEvent('pointerdown', { pointerId: first[0], pointerType: 'touch', clientX: first[1].x, clientY: first[1].y, button: 0, buttons: 1 }));
+    this.replay = false;
+  }
+  private letGo() {
+    this.down = null; this.collapse = null; this.pendingMove = null;
+    if (this.drag) { this.drag.dx = this.drag.dz = 0; this.shift(); this.drag = null; }
+    if (this.vdrag) { this.endCorner(); this.rebuild(); }
+    if (this.area) { this.area.el.remove(); this.area = null; }
+    this.controls.enabled = true;
+  }
+  private endCorner() {
+    this.vdrag = null;
+    this.loupe?.remove(); this.loupe = null;
+    this.redrawPreview();
+    this.events.onCorner?.(null);
+  }
+  // While a corner is dragged: the outline as it would become, and the lengths of the two sides that meet there.
+  private reshapePreview() {
+    const v = this.vdrag, d = this.design;
+    if (!v || !d) return;
+    const u = v.mesh.userData.vertex as { kind: DrawKind; id: string; index: number };
+    const from = (u.kind === 'shed' ? d.sheds : d.keepouts).find((o) => o.id === u.id);
+    if (!from) return;
+    const pts = from.points.map((p, i): Pt => (i === u.index ? [v.mesh.position.x, v.mesh.position.z] : p)), n = pts.length;
+    this.redrawPreview();
+    const line = this.band([...pts, pts[0]].map(([x, z]) => new THREE.Vector3(x, v.y + 0.05, z)), '#ff8a00');
+    line.renderOrder = 9;
+    this.drawGroup.add(line);
+    const side = (q: Pt) => Math.hypot(q[0] - pts[u.index][0], q[1] - pts[u.index][1]);
+    this.events.onCorner?.([side(pts[(u.index + n - 1) % n]), side(pts[(u.index + 1) % n])]);
+  }
+  private showLoupe(x: number, y: number) {
+    const r = this.el.getBoundingClientRect(), S = 128;
+    if (!this.loupe) {
+      this.loupe = document.createElement('canvas');
+      this.loupe.className = 'loupe'; this.loupe.width = this.loupe.height = S * 2;
+      this.el.appendChild(this.loupe);
+    }
+    // above the finger; beside it near the top edge
+    const fx = x - r.left, fy = y - r.top, over = fy - S - 44 > 0;
+    const left = over ? fx - S / 2 : fx > r.width / 2 ? fx - S - 52 : fx + 52;
+    Object.assign(this.loupe.style, { left: `${Math.max(8, Math.min(r.width - S - 8, left))}px`, top: `${over ? fy - S - 44 : Math.max(8, fy - S / 2)}px` });
+  }
+  private drawLoupe() {
+    const g = this.loupe?.getContext('2d'), v = this.vdrag;
+    if (!g || !v) return;
+    const dom = this.renderer.domElement, W = this.loupe!.width, pr = this.renderer.getPixelRatio(), p = v.mesh.getWorldPosition(new THREE.Vector3()).project(this.camera);
+    const cx = ((p.x + 1) / 2) * dom.width, cy = ((1 - p.y) / 2) * dom.height, half = 27 * pr;
+    g.fillStyle = '#1c1c1e'; g.fillRect(0, 0, W, W);
+    g.drawImage(dom, cx - half, cy - half, half * 2, half * 2, 0, 0, W, W);
+  }
+
   private onDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    this.down = { x: e.clientX, y: e.clientY };
+    if (this.replay || e.button !== 0) return;
+    const touch = e.pointerType === 'touch';
+    this.glide = null;
+    if (touch) {
+      if (e.isPrimary) this.fingers.clear();
+      this.fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.fingers.size > 1) { this.pinch(); return; }
+    }
+    this.down = { x: e.clientX, y: e.clientY, slop: touch ? 10 : 4 };
     if (this.draw) return;
     if (!this.opts.interactive || this.tool === 'panels') return;
     if (this.view === '2d' && (this.tool === 'area' || e.shiftKey)) { // a selection box; a press without a drag counts as a click on the item
@@ -866,11 +1070,12 @@ export class Engine {
       this.renderer.domElement.setPointerCapture(e.pointerId);
       return;
     }
+    if (touch) { this.touchDown(e); return; }
     if (this.handles.length) {
       this.ray.setFromCamera(this.ndc(e), this.camera);
       const hh = this.ray.intersectObjects(this.handles, false)[0];
       if (hh) {
-        this.vdrag = { mesh: hh.object as THREE.Mesh, y: hh.object.position.y };
+        this.vdrag = { mesh: hh.object as THREE.Mesh, y: hh.object.position.y, ox: 0, oz: 0, touch: false };
         this.controls.enabled = false;
         this.renderer.domElement.setPointerCapture(e.pointerId);
         return;
@@ -901,15 +1106,11 @@ export class Engine {
     }
   };
   // The browser took the pointer away (for example a system gesture): everything goes back to where it was.
-  private onCancel = () => {
-    this.down = null; this.collapse = null;
-    if (this.drag) { this.drag.dx = this.drag.dz = 0; this.shift(); this.drag = null; }
-    if (this.vdrag) { this.vdrag = null; this.rebuild(); }
-    if (this.area) { this.area.el.remove(); this.area = null; }
-    this.controls.enabled = true;
-  };
+  private onCancel = (e: PointerEvent) => { this.fingers.delete(e.pointerId); this.letGo(); };
 
   private onMove = (e: PointerEvent) => {
+    const f = this.fingers.get(e.pointerId);
+    if (f) { f.x = e.clientX; f.y = e.clientY; if (this.fingers.size > 1) return; } // two fingers: only the camera controls are listening
     this.pendingMove = e;
     if (!this.moveRaf) this.moveRaf = requestAnimationFrame(this.flushMove);
   };
@@ -925,26 +1126,29 @@ export class Engine {
       this.ray.setFromCamera(this.ndc(e), this.camera);
       const p = new THREE.Vector3();
       if (this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -this.vdrag.y), p)) {
-        this.vdrag.mesh.position.set(p.x, this.vdrag.y, p.z);
+        this.vdrag.mesh.position.set(p.x + this.vdrag.ox, this.vdrag.y, p.z + this.vdrag.oz);
+        if (this.vdrag.touch) this.showLoupe(e.clientX, e.clientY);
+        this.reshapePreview();
         this.dirty = true;
       }
       return;
     }
     if (this.area) {
       const r = this.el.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, a = this.area;
-      if (Math.hypot(x - a.x, y - a.y) < 4 && a.el.style.display === 'none') return;
+      if (Math.hypot(x - a.x, y - a.y) < (this.down?.slop ?? 4) && a.el.style.display === 'none') return;
       Object.assign(a.el.style, { display: 'block', left: `${Math.min(x, a.x)}px`, top: `${Math.min(y, a.y)}px`, width: `${Math.abs(x - a.x)}px`, height: `${Math.abs(y - a.y)}px` });
       return;
     }
     if (this.draw) {
+      if (this.draw.aim) return; // the crosshair says where the corner goes
       const gp = this.groundPoint(e);
       this.draw.cursor = gp ? [gp.x, gp.z] : null;
       this.redrawPreview();
-      this.events.onDraw?.({ kind: this.draw.kind, points: [...this.draw.pts], cursor: this.draw.cursor });
+      this.tellDraw();
       return;
     }
     if (this.drag) {
-      if (!this.drag.moved && this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) < 4) return;
+      if (!this.drag.moved && this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) < this.down.slop) return;
       const gp = this.groundPoint(e, this.drag.gy);
       if (!gp) return;
       const dr = this.drag, r = (v: number) => Math.round(v * 100) / 100, r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -975,12 +1179,14 @@ export class Engine {
 
   private onUp = (e: PointerEvent) => {
     if (this.pendingMove) this.flushMove(); // the last move before the button was released still counts
-    const click = !!this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) < 4;
+    this.fingers.delete(e.pointerId);
+    const click = !!this.down && Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) < this.down.slop, touch = e.pointerType === 'touch';
     this.down = null;
     if (this.vdrag) {
       const v = this.vdrag, u = v.mesh.userData.vertex;
-      this.vdrag = null;
+      this.endCorner();
       this.controls.enabled = true;
+      if (click && touch) { this.rebuild(); return; } // a tap on a corner is not a move
       this.events.onVertexMove?.(u.kind, u.id, u.index, Math.round(v.mesh.position.x * 100) / 100, Math.round(v.mesh.position.z * 100) / 100);
       return;
     }
@@ -989,7 +1195,7 @@ export class Engine {
       a.el.remove(); this.area = null;
       this.controls.enabled = true;
       if (click) {
-        const sel = this.pick(e)?.object.userData.sel as Item | undefined;
+        const sel = (touch ? this.pickTouch(e) : this.pick(e))?.object.userData.sel as Item | undefined;
         if (sel) this.events.onSelect?.(sel, true);
         return;
       }
@@ -1001,18 +1207,10 @@ export class Engine {
       if (!click || e.button !== 0) return;
       const gp = this.groundPoint(e);
       if (!gp) return;
-      const d = this.draw, pt: Pt = [Math.round(gp.x * 100) / 100, Math.round(gp.z * 100) / 100];
-      if (!d.rect && d.pts.length >= 3 && Math.hypot(pt[0] - d.pts[0][0], pt[1] - d.pts[0][1]) < this.closeRadius()) { this.finishDraw(); return; }
-      const last = d.pts[d.pts.length - 1];
-      if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.05) return; // second click of a double-click
-      if (d.rect && d.pts.length === 2) { // third click: the far side of the rectangle
-        d.pts = this.rectFrom(d.pts[0], d.pts[1], pt); d.rect = false;
-        this.finishDraw();
-        return;
-      }
-      d.pts.push(pt);
-      this.redrawPreview();
-      this.events.onDraw?.({ kind: d.kind, points: [...d.pts], cursor: pt });
+      if (this.draw.aim) { // the place that was tapped slides under the crosshair
+        const c = this.draw.cursor;
+        if (c) this.glide = { x: gp.x - c[0], z: gp.z - c[1], from: performance.now(), done: 0 };
+      } else this.placeCorner(gp.x, gp.z);
       return;
     }
     if (this.drag) {
@@ -1032,7 +1230,8 @@ export class Engine {
       if (hit && u?.keys && hit.instanceId != null) this.events.onTogglePanel?.(u.sel.id, u.keys[hit.instanceId], u.action);
       return;
     }
-    if (this.opts.interactive && !hit) this.events.onSelect?.(null);
+    if (this.opts.interactive && touch) this.events.onSelect?.((this.pickTouch(e)?.object.userData.sel as Item | undefined) || null);
+    else if (this.opts.interactive && !hit) this.events.onSelect?.(null);
   };
 
   // ---------- pictures ----------

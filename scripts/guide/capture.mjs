@@ -20,7 +20,7 @@ const missing = [];
 const VW = 1280, VH = 800;
 const browser = await chromium.launch({ executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const ctx = await browser.newContext({ viewport: { width: VW, height: VH }, deviceScaleFactor: 1.6, locale: 'en-IN', timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce' });
-const page = await ctx.newPage();
+let page = await ctx.newPage();
 page.setDefaultTimeout(15000);
 page.on('pageerror', (e) => console.log('PAGE ERROR', e.message));
 const wait = (ms) => page.waitForTimeout(ms);
@@ -195,7 +195,7 @@ if (want('create-map')) {
   await page.waitForLoadState('networkidle').catch(() => {}); await wait(4500);
   await mf('Project name').locator('input').fill('Greenfield Textiles, Unit 2'); await mf('Client name').locator('input').fill('Greenfield Textiles');
   await mf('Display address').locator('input').fill('Plot 00, IMT Manesar, Haryana');
-  await shot('create-map', [modal.locator('.seg').first(), mf('Location'), [[mf('Project name'), mf('Project type')], 'l'], [page.locator('.pick-map'), 'tr'], [modal.locator('.modal-foot .btn.primary'), 'r']], modal);
+  await shot('create-map', [modal.locator('.seg').first(), mf('Location').locator('input').first(), btn('Use my live location'), [[mf('Project name'), mf('Project type')], 'l'], [page.locator('.pick-map'), 'tr'], [modal.locator('.modal-foot .btn.primary'), 'r']], modal);
 }
 if (want('create-shed')) {
   await page.goto(`${BASE}/projects?new=1`); await modal.waitFor(); await tall(940);
@@ -310,6 +310,14 @@ if (want('share')) {
   // the link as a customer sees it, not the address of this computer
   await page.evaluate(() => { document.querySelector('#share-url').value = 'https://suncraft3d.vercel.app/view/3f0c…'; document.querySelector('.modal .note')?.remove(); });
   await shot('share', [btn('Copy link'), [page.getByText('Send on WhatsApp'), page.getByText('Send by email')], btn('Turn off link')], modal);
+}
+if (want('phone')) {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 720 }, deviceScaleFactor: 1.6, hasTouch: true, isMobile: true, locale: 'en-IN', timezoneId: 'Asia/Kolkata', reducedMotion: 'reduce' }), desk = page;
+  page = await phone.newPage(); page.setDefaultTimeout(15000);
+  await page.goto(`${BASE}/designs/${mapId}/edit`); await page.locator('.ed-canvas canvas').first().waitFor(); await page.waitForLoadState('networkidle').catch(() => {}); await wait(5000);
+  await page.locator('.m-dock').getByRole('button', { name: 'Shed', exact: true }).tap(); await page.getByRole('menuitem', { name: /Rectangle/ }).tap(); await wait(1200);
+  await shot('phone', [[page.locator('.ed-top .eseg'), 'b'], page.locator('.aim'), [btn('Set first corner'), 'tl']]);
+  await phone.close(); page = desk;
 }
 if (want('settings') || want('losses')) {
   await page.goto(`${BASE}/settings`); await page.locator('.card').first().waitFor(); await tall(1000); await wait(800);

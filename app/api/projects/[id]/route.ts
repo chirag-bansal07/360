@@ -1,6 +1,7 @@
 import { readDb, updateDb, json, fail, thumbUrl, settingsOut } from '@/lib/store';
 import { guard } from '@/lib/auth';
 import { removeProjectShares } from '@/lib/shares';
+import { readBody } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 type Ctx = { params: Promise<{ id: string }> };
@@ -17,7 +18,7 @@ export const GET = guard(async function GET(_req: Request, ctx: Ctx) {
 
 export const PATCH = guard(async function PATCH(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
-  const b = await req.json();
+  const b = await readBody(req);
   return updateDb((db) => {
   const project = db.projects.find((p) => p.id === id);
   if (!project) return fail('Project not found.', 404);

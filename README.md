@@ -6,7 +6,7 @@ Solar plant layout planner. Runs on this computer; all projects are saved in `da
 
 Double-click **Start SunCraft3D.bat**, or run:
 
-    npx next start -p 3600
+    npm start
 
 then open http://localhost:3600. After changing any code, run `npx next build` first.
 

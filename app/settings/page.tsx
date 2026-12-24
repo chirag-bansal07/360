@@ -39,7 +39,7 @@ export default function SettingsPage() {
   const mod = (i: number, k: string, v: any) => setS((q) => q && { ...q, customModules: q.customModules.map((m, j) => (j === i ? { ...m, [k]: v } : m)) });
   async function save() {
     setBusy(true); setMsg(null);
-    try { const r = await api('/api/settings', 'PUT', { ...s, removeGoogleKey: dropKey }); setS(r.settings); setCompany(r.settings.company); setDropKey(false); setMsg({ ok: true, text: 'Settings saved. Recalculate a design to apply changed loss values.' }); }
+    try { const r = await api('/api/settings', 'PUT', { ...s, removeGoogleKey: dropKey }); setS(r.settings); setCompany(r.settings.company); setDropKey(false); setMsg({ ok: true, text: 'Settings saved. A design whose module or loss values changed asks you to press Recalculate.' }); }
     catch (e: any) { setMsg({ ok: false, text: e.message }); }
     setBusy(false);
   }
@@ -75,19 +75,19 @@ export default function SettingsPage() {
       </div></div>}
 
       <div className="card"><div className="card-head">Solar modules<button className="btn sm" onClick={() => setS({ ...s, customModules: [...s.customModules, { id: 'c' + uid(), name: 'My module', watt: 590, length: 2.278, width: 1.134 }] })}>+ Add your own module</button></div>
-        <table className="table">
+        <table className="table mods">
           <thead><tr><th>Name</th><th>Power (W)</th><th>Length (m)</th><th>Width (m)</th><th /></tr></thead>
           <tbody>
             {s.customModules.map((m, i) => (
               <tr key={m.id}>
                 <td><input className="input" value={m.name} onChange={(e) => mod(i, 'name', e.target.value)} /></td>
-                <td style={{ width: 130 }}><Num className="input" value={m.watt} min={50} max={1000} step={5} onCommit={(v) => mod(i, 'watt', v)} /></td>
-                <td style={{ width: 130 }}><Num className="input" value={m.length} min={0.5} max={3} step={0.001} onCommit={(v) => mod(i, 'length', v)} /></td>
-                <td style={{ width: 130 }}><Num className="input" value={m.width} min={0.5} max={3} step={0.001} onCommit={(v) => mod(i, 'width', v)} /></td>
+                <td data-l="Power, W" style={{ width: 130 }}><Num className="input" value={m.watt} min={50} max={1000} step={5} onCommit={(v) => mod(i, 'watt', v)} /></td>
+                <td data-l="Length, m" style={{ width: 130 }}><Num className="input" value={m.length} min={0.5} max={3} step={0.001} onCommit={(v) => mod(i, 'length', v)} /></td>
+                <td data-l="Width, m" style={{ width: 130 }}><Num className="input" value={m.width} min={0.5} max={3} step={0.001} onCommit={(v) => mod(i, 'width', v)} /></td>
                 <td style={{ width: 60 }}><button className="icon-btn danger" title="Remove" onClick={() => setS({ ...s, customModules: s.customModules.filter((_, j) => j !== i) })}>🗑</button></td>
               </tr>
             ))}
-            {BUILTIN_MODULES.map((m) => <tr key={m.id}><td className="muted">{m.name} <span className="badge">built in</span></td><td className="muted">{m.watt}</td><td className="muted">{m.length}</td><td className="muted">{m.width}</td><td /></tr>)}
+            {BUILTIN_MODULES.map((m) => <tr key={m.id}><td className="muted">{m.name} <span className="badge">built in</span></td><td className="muted" data-l="Power, W">{m.watt}</td><td className="muted" data-l="Length, m">{m.length}</td><td className="muted" data-l="Width, m">{m.width}</td><td className="wide-only" /></tr>)}
           </tbody>
         </table>
         <div className="card-body muted small">Add the exact make and model you quote (name, watt and datasheet size) so the report shows it. A module that a design still uses cannot be removed.</div>

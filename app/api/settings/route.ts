@@ -1,6 +1,7 @@
 import { readDb, updateDb, json, fail, getGoogleKey, setGoogleKey, settingsOut, isLogoUrl } from '@/lib/store';
 import { isAdmin, guard } from '@/lib/auth';
-import { DEFAULT_LOSSES } from '@/lib/catalog';
+import { BUILTIN_MODULES, DEFAULT_LOSSES, newDesign } from '@/lib/catalog';
+import { readBody } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,7 @@ export const GET = guard(async function GET() {
 });
 
 export const PUT = guard(async function PUT(req: Request) {
-  const b = await req.json();
+  const b = await readBody(req);
   const res = await updateDb((db) => {
   const s = db.settings;
   if (b.company) {
@@ -27,16 +28,20 @@ export const PUT = guard(async function PUT(req: Request) {
     s.company = { name: String(b.company.name || '').trim().slice(0, 120) || 'SunCraft3D', email: String(b.company.email || '').trim().slice(0, 200), phone: String(b.company.phone || '').trim().slice(0, 60), address: String(b.company.address || '').trim().slice(0, 300), logo };
   }
   if (Array.isArray(b.customModules)) {
-    const mods = [];
+    if (b.customModules.length > 200) return fail('You can keep at most 200 modules of your own.');
+    const mods: { id: string; name: string; watt: number; length: number; width: number }[] = [];
     for (const m of b.customModules) {
+      if (!m || typeof m !== 'object' || !/^[\w-]{1,60}$/.test(String(m.id)) || BUILTIN_MODULES.some((q) => q.id === m.id) || mods.some((q) => q.id === m.id)) return fail('The module list could not be read. Reload the page and try again.');
       const watt = Number(m.watt), length = Number(m.length), width = Number(m.width);
       if (!String(m.name || '').trim()) return fail('Every module needs a name.');
-      if (!(watt > 0 && watt < 2000) || !(length > 0.3 && length < 4) || !(width > 0.3 && width < 4)) return fail(`Check the watt and size values of "${m.name}".`);
-      mods.push({ id: String(m.id), name: String(m.name).trim(), watt, length: Math.max(length, width), width: Math.min(length, width) });
+      if (!(watt > 0 && watt < 2000) || !(length > 0.3 && length < 4) || !(width > 0.3 && width < 4)) return fail(`Check the watt and size values of "${String(m.name).slice(0, 120)}".`);
+      mods.push({ id: String(m.id), name: String(m.name).trim().slice(0, 120), watt, length: Math.max(length, width), width: Math.min(length, width) });
     }
     // a module that a design still uses may not disappear: the design would silently change to another module and size
     const left = new Set(mods.map((m) => m.id)), had = new Set((s.customModules || []).map((m) => m.id));
     for (const p of db.projects) for (const d of p.designs) for (const x of d.blocks) if (had.has(x.moduleId) && !left.has(x.moduleId)) return fail(`“${s.customModules.find((m) => m.id === x.moduleId)?.name}” is still used in ${p.name} (${d.name}). Change the module there first, then remove it here.`);
+    // a removed module that was only the starting choice for new sets: those designs start with the usual one again
+    for (const p of db.projects) for (const d of p.designs) if (had.has(d.defaultModuleId) && !left.has(d.defaultModuleId)) d.defaultModuleId = newDesign('').defaultModuleId;
     s.customModules = mods;
   }
   if (b.losses) {

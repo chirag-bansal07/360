@@ -39,13 +39,13 @@ export default function Dashboard() {
         {list && list.length === 0 ? (
           <div className="empty"><h3>No projects yet</h3>Create your first project to start laying out panels.</div>
         ) : (
-          <table className="table"><tbody>
+          <table className="table list"><tbody>
             {(list || []).slice(0, 6).map((p) => (
               <tr key={p.id} className="click" onMouseEnter={() => warm(p.id)} onClick={() => router.push(`/projects/${p.id}`)}>
-                <td style={{ width: 80 }}>{p.thumb ? <img className="thumb" src={p.thumb} alt="" loading="lazy" /> : <div className="thumb" />}</td>
-                <td><b>{p.name}</b><span className="badge">{p.number}</span><div className="muted small">{p.address}</div></td>
-                <td>{p.clientName}</td>
-                <td className="muted">{fmtDate(p.createdAt)}</td>
+                <td className="l-pic" style={{ width: 80 }}>{p.thumb ? <img className="thumb" src={p.thumb} alt="" loading="lazy" /> : <div className="thumb" />}</td>
+                <td><b>{p.name}</b><span className="badge">{p.number}</span><div className="muted small l-addr">{p.address}</div><div className="small phone-only">{p.clientName} · {fmtDate(p.createdAt)}</div></td>
+                <td className="wide-only">{p.clientName}</td>
+                <td className="muted wide-only">{fmtDate(p.createdAt)}</td>
               </tr>
             ))}
           </tbody></table>

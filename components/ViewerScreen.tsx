@@ -1,12 +1,14 @@
 'use client';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import { useDesign } from '@/lib/useDesign';
-import { api, fmt, fmt0, SHORT_MONTHS, WINDOW_ID } from '@/lib/client';
+import { api, fmt, fmt0, SHORT_MONTHS, newWindowId } from '@/lib/client';
 import { designTotals } from '@/lib/geometry';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
 import type { ColorMode } from '@/lib/engine';
+import { I, ICON, Sheet, useSureTaps, type SheetState } from './EditorTouch';
+import { PHONE, TOUCH, useMedia } from '@/lib/useMedia';
 
 const clockLabel = (h: number) => { const hh = Math.floor(h), mm = Math.round((h - hh) * 60); return `${((hh + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${hh < 12 ? 'AM' : 'PM'}`; };
 
@@ -22,6 +24,9 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
   const [editing, setEditing] = useState(false);
   const [saveErr, setSaveErr] = useState('');
   const [changed, setChanged] = useState(0);
+  useSureTaps();
+  const phone = useMedia(PHONE), touch = useMedia(TOUCH);
+  const [sheet, setSheet] = useState<SheetState>('closed'); // phone: the panel with the figures and the sun
   const queue = useRef<Promise<any>>(Promise.resolve());
 
   const latest = useRef(design), base = useRef('');
@@ -34,6 +39,34 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
     return sunVector(project.lat, n, clockToSolar(hour, n, project.lng, project.utcOffset));
   }, [shade, month, hour, project, mode]);
 
+  // Saves go out one after the other; "base" is the version the last one made, so a change from another window is never
+  // overwritten. What could not be saved is tried again by itself.
+  const me = useRef(''); me.current ||= newWindowId();
+  const unsaved = useRef(0), clash = useRef(false), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const save = useCallback(() => {
+    clearTimeout(timer.current);
+    queue.current = queue.current.then(async () => {
+      const n = unsaved.current, d = latest.current;
+      if (!n || !d || clash.current) return;
+      try {
+        const r = await api(`/api/designs/${id}`, 'PUT', { blocks: d.blocks, base: base.current, by: me.current });
+        base.current = r.updatedAt; unsaved.current -= n; setSaveErr(''); setChanged((k) => k + n);
+        if (unsaved.current) save();
+      } catch (e: any) {
+        clash.current = e.status === 409;
+        setSaveErr(clash.current ? 'This design was changed in another window. Reload the page to see the newer version, then make the change again.' : e.message);
+        if (!e.status || e.status >= 500 || e.status === 429) timer.current = setTimeout(save, 6000);
+      }
+    });
+    return queue.current;
+  }, [id]);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (unsaved.current) { e.preventDefault(); e.returnValue = ''; } };
+    const now = () => { if (unsaved.current) save(); };
+    window.addEventListener('beforeunload', warn); document.addEventListener('visibilitychange', now); window.addEventListener('online', now);
+    return () => { window.removeEventListener('beforeunload', warn); document.removeEventListener('visibilitychange', now); window.removeEventListener('online', now); clearTimeout(timer.current); now(); };
+  }, [save]);
+
   const events = useMemo(() => ({
     onTogglePanel: (bid: string, key: string, action: 'remove' | 'add') => {
       const d = latest.current;
@@ -41,34 +74,33 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
       const blocks = d.blocks.map((b) => (b.id !== bid ? b : { ...b, removed: action === 'remove' ? [...b.removed.filter((k) => k !== key), key] : b.removed.filter((k) => k !== key) }));
       latest.current = { ...d, blocks };
       setDesign(latest.current);
-      // saves go out one after the other; "base" is the version the last one made, so a change from another window is never overwritten
-      queue.current = queue.current.then(() => api(`/api/designs/${id}`, 'PUT', { blocks, base: base.current, by: WINDOW_ID }))
-        .then((r) => { base.current = r.updatedAt; setSaveErr(''); setChanged((n) => n + 1); })
-        .catch((e) => setSaveErr(e.status === 409 ? 'this design was changed in another window. Reload the page to see the newer version, then make the change again.' : e.message));
+      unsaved.current++; save();
     },
-  }), [id, setDesign]);
+  }), [save, setDesign]);
 
   if (!design || !project) return <div className="viewer" style={{ display: 'grid', placeItems: 'center', gridTemplateColumns: '1fr', gridTemplateRows: '1fr' }}>{error ? <div className="error">{error}{!share && <> <Link href="/projects"><u>Back to projects</u></Link></>}</div> : 'Loading 3D view…'}</div>;
   const t = designTotals(design, mods), r = design.results;
   const quick = (m: number, h: number) => { setShade(true); setMode('normal'); setMonth(m); setHour(h); };
 
   return (
-    <div className="viewer">
+    <div className={`viewer${phone ? ' phone' : ''}${phone && sheet !== 'closed' ? ' open' : ''}`}>
       <div className="viewer-top">
-        {!share && <Link className="btn sm" href={`/designs/${id}`}>← Design summary</Link>}
+        {!share && <Link className="btn sm" href={`/designs/${id}`} aria-label="Back to the design summary">←<span className="wide-only"> Design summary</span></Link>}
         {settings?.company.logo ? <img className="top-logo" src={settings.company.logo} alt={settings.company.name} /> : <b>{settings?.company.name || 'SunCraft3D'}</b>}
         <span className="grow" />
-        <div className="seg"><button className={view === '2d' ? 'on' : ''} onClick={() => setView('2d')}>Top view</button><button className={view === '3d' ? 'on' : ''} onClick={() => setView('3d')}>3D</button></div>
-        <button className="btn sm" onClick={() => scene.current?.engine()?.fit()}>Fit to layout</button>
-        {!share && <><Link className="btn sm" href={`/designs/${id}/edit`}>Open editor</Link>
-        <Link className="btn sm primary" href={`/designs/${id}/report`}>Report (PDF)</Link></>}
+        <div className="seg"><button className={view === '2d' ? 'on' : ''} onClick={() => setView('2d')}>Top<span className="wide-only">&nbsp;view</span></button><button className={view === '3d' ? 'on' : ''} onClick={() => setView('3d')}>3D</button></div>
+        {!phone && <button className="btn sm" onClick={() => scene.current?.engine()?.fit()}>Fit to layout</button>}
+        {!share && <><Link className="btn sm" href={`/designs/${id}/edit`}><span className="wide-only">Open editor</span><span className="phone-only">Edit</span></Link>
+        <Link className="btn sm primary" href={`/designs/${id}/report`}>Report<span className="wide-only"> (PDF)</span></Link></>}
       </div>
-      <div className="ed-canvas">
+      <div className="ed-canvas" key="canvas">
         <SceneView ref={scene} lat={project.lat} lng={project.lng} plain={project.noMap} share={share} picture={project.imagery} interactive={false} design={design} mods={mods} results={r}
           view={view} tool={editing ? 'panels' : 'select'} sun={sun} colorMode={mode} events={events} />
-        <div className="hint">{editing ? 'Click a panel to remove it · click a faded slot to add a panel · changes save by themselves' : view === '3d' ? 'Drag to rotate · right-drag to pan · scroll to zoom' : 'Drag to pan · scroll to zoom'}</div>
+        <div className="hint">{touch ? (editing ? 'Tap a panel to remove it. Tap a faded slot to put it back' : view === '3d' ? 'One finger turns, two move and zoom' : 'Drag to move. Pinch to zoom') : editing ? 'Click a panel to remove it · click a faded slot to add a panel · changes save by themselves' : view === '3d' ? 'Drag to rotate · right-drag to pan · scroll to zoom' : 'Drag to pan · scroll to zoom'}</div>
+        {phone && saveErr && <div className="m-warn" role="alert"><span>Your changes are not saved yet. {saveErr}</span>{clash.current ? <button className="ebtn" onClick={() => { unsaved.current = 0; window.location.reload(); }}>Reload</button> : <button className="ebtn" onClick={() => save()}>Try again</button>}</div>}
+        {phone && <button className="m-float" onClick={() => scene.current?.engine()?.fit()} aria-label="Show the whole layout"><I d={ICON.fit} /></button>}
       </div>
-      <div className="viewer-side">
+      <Side phone={phone} title={project.name} note={`${fmt(t.kwp)} kWp · ${t.modules} modules`} state={sheet} onState={setSheet} key="side">
         <h2>{project.name}</h2>
         <div>{design.name}</div>
         <div className="muted small">{project.displayAddress || project.address}</div>
@@ -79,16 +111,16 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
           <div><span>Performance ratio</span><b>{r ? `${fmt(r.pr)} %` : '-'}</b></div>
         </div>
         {!share && (stale || !r) && t.modules > 0 && (
-          <div className="note" style={{ marginBottom: 10 }}>{r ? 'The layout changed, so the production figures are out of date.' : 'Production is not calculated yet.'}
+          <div className="note" style={{ marginBottom: 10 }}>{r ? 'The layout, a module or a loss value changed, so the production figures are out of date.' : 'Production is not calculated yet.'}
             <button className="btn sm primary" style={{ marginTop: 8, width: '100%', justifyContent: 'center' }} disabled={calcBusy} onClick={() => calculate(() => queue.current)}>{calcBusy ? 'Calculating…' : r ? 'Recalculate now' : 'Calculate generation'}</button>
           </div>
         )}
         {calcError && <div className="error">{calcError}</div>}
 
         {!share && <div className="vsec">
-          <label className="switch">Add / remove panels by clicking<input type="checkbox" checked={editing} onChange={(e) => { setEditing(e.target.checked); if (e.target.checked) setMode('normal'); }} /></label>
-          {editing && <div className="muted small">Click any panel on the shed to take it out. Removed places stay visible as faded slots; click one to put the panel back.{changed > 0 && <> <b>{changed}</b> change{changed > 1 ? 's' : ''} saved.</>}</div>}
-          {saveErr && <div className="error" style={{ marginTop: 8 }}>Could not save: {saveErr}</div>}
+          <label className="switch">Add / remove panels by {touch ? 'tapping' : 'clicking'}<input type="checkbox" checked={editing} onChange={(e) => { setEditing(e.target.checked); if (e.target.checked) { setMode('normal'); setSheet('closed'); } }} /></label>
+          {editing && <div className="muted small">{touch ? 'Tap' : 'Click'} any panel on the shed to take it out. Removed places stay visible as faded slots; {touch ? 'tap' : 'click'} one to put the panel back.{changed > 0 && <> <b>{changed}</b> change{changed > 1 ? 's' : ''} saved.</>}</div>}
+          {saveErr && <div className="error" style={{ marginTop: 8 }}>Not saved yet. {saveErr}</div>}
         </div>}
 
         <div className="vsec">
@@ -114,7 +146,12 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
           {r && stale && mode !== 'normal' && <div className="muted small">These colours are from the last calculation.</div>}
         </div>
         <div className="vsec muted small">Design by {settings?.company.name || 'SunCraft3D'}</div>
-      </div>
+      </Side>
     </div>
   );
+}
+
+// The figures and switches: a column at the side, or on a phone a panel at the bottom whose head always shows.
+function Side({ phone, title, note, state, onState, children }: { phone: boolean; title: string; note: string; state: SheetState; onState: (s: SheetState) => void; children: ReactNode }) {
+  return phone ? <Sheet className="viewer-side" title={title} note={note} state={state} onState={onState} peek>{children}</Sheet> : <div className="viewer-side">{children}</div>;
 }

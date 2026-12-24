@@ -1,10 +1,12 @@
 'use client';
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import LocationPicker from './LocationPicker';
 import { api } from '@/lib/client';
 import { parseLatLng } from '@/lib/maplink';
 import { layoutSheds } from '@/lib/sheds';
+import { locate, nearText, type Fix } from '@/lib/locate';
+import { TOUCH, useMedia } from '@/lib/useMedia';
 
 export default function CreateProject({ onClose }: { onClose: () => void }) {
   const router = useRouter();
@@ -26,6 +28,8 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
   const [matchNote, setMatchNote] = useState('');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
+  const errBox = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (err) errBox.current?.scrollIntoView({ block: 'center' }); }, [err]); // the button may be far below the message
   const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
   // answers already received in this window: pressing Find again on the same text asks the server nothing
   const seen = useRef(new Map<string, any>());
@@ -34,7 +38,32 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
     return seen.current.get(key);
   };
 
-  async function place(lat: number, lng: number, label?: string) {
+  // the place where this phone or computer is now
+  const touch = useMedia(TOUCH);
+  const seeking = useRef<AbortController | null>(null);
+  const [live, setLive] = useState<{ busy: boolean; accuracy: number | null } | null>(null);
+  useEffect(() => () => seeking.current?.abort(), []);
+  async function useLive() {
+    if (seeking.current) { seeking.current.abort(); return; } // pressed again: the position found so far will do
+    const mine = new AbortController();
+    seeking.current = mine;
+    setErr(''); setMatches([]); setMatchNote(''); setLive({ busy: true, accuracy: null });
+    try {
+      const fix: Fix | null = await locate((q) => { if (seeking.current === mine) { setPos({ lat: q.lat, lng: q.lng }); setLive({ busy: true, accuracy: q.accuracy }); } }, mine.signal);
+      if (seeking.current !== mine) return; // another place was chosen meanwhile
+      seeking.current = null;
+      if (!fix) { setLive(null); return; }
+      await place(fix.lat, fix.lng, undefined, fix.accuracy);
+    } catch (e: any) {
+      if (seeking.current !== mine) return;
+      seeking.current = null; setLive(null); setErr(e.message);
+    }
+  }
+
+  // accuracy: only for the live location; it is dropped as soon as the pin is put anywhere else
+  async function place(lat: number, lng: number, label?: string, accuracy?: number) {
+    const running = seeking.current; seeking.current = null; running?.abort();
+    setLive(accuracy === undefined ? null : { busy: false, accuracy });
     setPos({ lat, lng }); setMatches([]); setMatchNote(''); setErr('');
     let address = label || '';
     if (!address) {
@@ -74,7 +103,7 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
 
   async function create() {
     const bad = sheds.findIndex((s) => !(Number(s.length) >= 1 && Number(s.length) <= 1000) || !(Number(s.width) >= 1 && Number(s.width) <= 1000));
-    if (mode === 'map' && !pos) { setErr('Set the project location first: paste a Google Maps link and press Find, or click on the map.'); return; }
+    if (mode === 'map' && !pos) { setErr(`Set the project location first: use your live location, paste a Google Maps link and press Find, or ${touch ? 'tap' : 'click on'} the map.`); return; }
     if (mode === 'shed' && bad >= 0) { setAt(bad); setErr(`Enter the length and width of shed ${bad + 1} in metres.`); return; }
     if (mode === 'shed') {
       const off = sheds.findIndex((s) => [[s.height, 80], [s.tilt, 60], [s.setback, 10]].some(([v, max]) => String(v).trim() === '' || !(Number(v) >= 0 && Number(v) <= Number(max))));
@@ -105,25 +134,39 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
             <button className={mode === 'map' ? 'on' : ''} onClick={() => { setMode('map'); setErr(''); }}>Find on the map</button>
             <button className={mode === 'shed' ? 'on' : ''} onClick={() => { setMode('shed'); setErr(''); }}>Shed dimensions (no map)</button>
           </div>
-          {err && <div className="error">{err}</div>}
+          {err && <div className="error" role="alert" ref={errBox}>{err}</div>}
           <div className="create-grid">
-            <div>
+            <div className="cg-loc">
               <div className="field">
                 <label>{mode === 'shed' ? 'Nearest town' : <>Location <span className="req">*</span></>}</label>
                 <div className="row" style={{ flexWrap: 'nowrap' }}>
-                  <input className="input" autoFocus placeholder={mode === 'shed' ? 'Optional: town or city, for sun and weather' : 'Paste Google Maps link, coordinates, or type a place'} value={loc}
+                  <input className="input" autoFocus={!touch} enterKeyHint="search" placeholder={mode === 'shed' ? 'Optional: town or city, for sun and weather' : 'Paste Google Maps link, coordinates, or type a place'} value={loc}
                     onChange={(e) => setLoc(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && find()} />
                   <button className="btn dark" onClick={find} disabled={busy === 'find'}>{busy === 'find' ? 'Finding…' : 'Find'}</button>
                 </div>
+              </div>
+              <div className="live-row">
+                <button type="button" className={`btn live${live?.busy ? ' busy' : ''}`} onClick={useLive} disabled={busy === 'find'}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="6.5" /><circle cx="12" cy="12" r="2" fill="currentColor" /><path d="M12 2v3.5M12 18.5V22M2 12h3.5M18.5 12H22" /></svg>
+                  {live?.busy ? (live.accuracy ? 'Use this position now' : 'Finding your location…') : 'Use my live location'}
+                </button>
+                {live?.accuracy != null && (
+                  <p className="muted small" role="status">{live.busy ? `Within about ${nearText(live.accuracy)}, getting more exact…`
+                    : mode === 'shed' ? 'Sun and weather will be for the place you are at now.'
+                    : live.accuracy > 100 ? `Only right to about ${nearText(live.accuracy)}. Drag the pin onto the roof, or try again with GPS on.`
+                    : `The pin is where you are, right to about ${nearText(live.accuracy)}. Drag it to the middle of the roof if needed.`}</p>
+                )}
               </div>
               {matchNote && <p className="muted small" style={{ margin: '0 0 6px' }}>{matchNote}</p>}
               {matches.length > 0 && (
                 <div className="results-list">{matches.map((m, i) => <button key={i} onClick={() => place(m.lat, m.lng, m.label)}>{m.label}</button>)}</div>
               )}
+            </div>
+            <div className="cg-form">
               <div className="field"><label>Project name <span className="req">*</span></label><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} /></div>
               <div className="field"><label>Client name <span className="req">*</span></label><input className="input" value={f.clientName} onChange={(e) => set('clientName', e.target.value)} /></div>
-              <div className="field"><label>Client number</label><input className="input" placeholder="+91" value={f.phone} onChange={(e) => set('phone', e.target.value)} /></div>
-              <div className="field"><label>Email</label><input className="input" value={f.email} onChange={(e) => set('email', e.target.value)} /></div>
+              <div className="field"><label>Client number</label><input className="input" type="tel" autoComplete="off" placeholder="+91" value={f.phone} onChange={(e) => set('phone', e.target.value)} /></div>
+              <div className="field"><label>Email</label><input className="input" type="email" autoCapitalize="none" autoComplete="off" value={f.email} onChange={(e) => set('email', e.target.value)} /></div>
               <div className="field"><label>Display address</label><input className="input" placeholder="Address to show in the report" value={f.displayAddress} onChange={(e) => set('displayAddress', e.target.value)} /></div>
               <div className="field">
                 <label>Project type</label>
@@ -133,11 +176,11 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
                 </div>
               </div>
             </div>
-            <div>
+            <div className="cg-map">
               {mode === 'map' ? (<>
-              <LocationPicker lat={pos?.lat ?? null} lng={pos?.lng ?? null} address={pos ? f.address : ''} onChange={(a, b) => place(a, b)} />
+              <LocationPicker lat={pos?.lat ?? null} lng={pos?.lng ?? null} address={pos ? f.address : ''} accuracy={live?.accuracy} onChange={(a, b) => place(a, b)} />
               <p className="muted small" style={{ marginTop: 8 }}>
-                {pos ? <>Pin at <b>{pos.lat.toFixed(6)}, {pos.lng.toFixed(6)}</b>. Drag the pin or click the map to put it exactly on the roof.</> : 'Find a location, or zoom in and click the map to drop the pin on the roof.'}
+                {pos ? <>Pin at <b>{pos.lat.toFixed(6)}, {pos.lng.toFixed(6)}</b>. Drag the pin or {touch ? 'tap' : 'click'} the map to put it exactly on the roof.</> : `Find a location, or zoom in and ${touch ? 'tap' : 'click'} the map to drop the pin on the roof.`}
               </p>
               </>) : (
                 <div>

@@ -2,6 +2,7 @@ import { json, fail } from '@/lib/store';
 import { parseLatLng, placeName, isGoogleMapsHost } from '@/lib/maplink';
 import { findPlace } from '@/lib/geosearch';
 import { searchAllowed, guard } from '@/lib/auth';
+import { readBody } from '@/lib/validate';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,8 +13,7 @@ const NO_PIN = 'This link does not carry an exact position (links shared from th
 // it holds the map view Google guesses for whoever opens it (this server), not the place in the link.
 // A link with only a place name is looked up by that name and offered as choices, never placed silently.
 export const POST = guard(async function POST(req: Request) {
-  const { text } = await req.json();
-  const t = String(text || '').trim();
+  const t = String((await readBody(req)).text || '').trim().slice(0, 4000);
   if (!t) return fail('Paste a Google Maps link first.');
   if (!(await searchAllowed())) return fail('Too many searches in a short time. Wait a few minutes and try again.', 429);
   const direct = parseLatLng(t);

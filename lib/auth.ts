@@ -3,7 +3,7 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 import { cookies } from 'next/headers';
 import { COOKIE, HOSTED, MAX_AGE, signSession, verifySession } from './session';
-import { allow, ensureSchema, forgetSession, mustChange, sessionVersion, sql } from './pg';
+import { allow, allowMany, ensureSchema, forgetLimit, forgetSession, mustChange, sessionVersion, sql } from './pg';
 import { InputError } from './validate';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
@@ -100,23 +100,22 @@ export async function changePassword(id: string, current: string, next: string):
   return rows.length ? { version: rows[0].sv } : { error: 'Please sign in again.' };
 }
 
-// Checks a sign-in. The attempt is counted and the lock is checked in one database statement, so parallel
-// guesses cannot slip past the limit: eight wrong passwords in a row lock the account for 15 minutes.
-// Unknown email, wrong password and locked account all give the same answer.
+// Checks a sign-in. Every attempt is counted before the password is looked at, so parallel guesses cannot slip past the limit.
+// Eight attempts in 15 minutes for one login from one connection: a stranger who types wrong passwords pauses only
+// their own connection and cannot keep the real user out. A hundred from everywhere together pause the login itself.
+// Unknown email, wrong password and paused login all give the same answer after the same work.
 export const LOGIN_FAILED = 'The login or password is not correct. After several wrong attempts an account is paused for 15 minutes.';
-export async function login(email: string, password: string): Promise<{ id: string; version: number } | null> {
+export async function login(email: string, password: string, from: string): Promise<{ id: string; version: number } | null> {
   await ensureSchema();
   const q = sql();
-  const rows = (await q`
-    update users set
-      failed = case when locked_until is not null then 1 else failed + 1 end,
-      locked_until = case when (case when locked_until is not null then 1 else failed + 1 end) >= 8 then now() + interval '15 minutes' else null end
-    where email = ${email} and (locked_until is null or locked_until < now())
-    returning id, pass, sv`) as any[];
-  if (!rows.length) { await hashPassword(password); return null; } // unknown or locked: same work, same answer
+  const here = `login:${email}:${from}`, all = `login:${email}`;
+  const may = (await allow(here, 8, 900)) && (await allow(all, 100, 900));
+  const rows = (await q`select id, pass, sv from users where email = ${email}`) as any[];
+  if (!may || !rows.length) { await hashPassword(password); return null; } // unknown or paused: same work, same answer
   const u = rows[0];
   if (!(await checkPassword(password, u.pass))) return null;
   await q`update users set failed = 0, locked_until = null where id = ${u.id}`;
+  await forgetLimit(here);
   return { id: u.id, version: u.sv };
 }
 
@@ -143,6 +142,14 @@ export async function searchAllowed(): Promise<boolean> {
   const id = await currentUserId();
   return !!id && allow(`geo:${id}`, 60, 600);
 }
+
+// Google map tiles are paid for by the owner of the app, so each login has a daily share, and the visitors of all of a login's
+// shared links together have a smaller one. One screen needs at most 256 tiles, and the browser keeps them for the day.
+export const googleTilesAllowed = async (ownerId: string, visitor = false): Promise<boolean> =>
+  !HOSTED || (visitor ? allowMany(`gt:share:${ownerId}`, 6000, 86400) : allowMany(`gt:${ownerId}`, 20000, 86400));
+
+// Generation is worked out on the server: each login gets 60 calculations in ten minutes.
+export const calcAllowed = async (): Promise<boolean> => !HOSTED || allow(`calc:${await requireUserId()}`, 60, 600);
 
 // The admin runs the app. On a local computer the single user is the admin.
 export async function isAdmin(): Promise<boolean> {

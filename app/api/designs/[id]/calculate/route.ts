@@ -1,5 +1,5 @@
 import { readDb, updateDb, findDesign, json, fail } from '@/lib/store';
-import { guard } from '@/lib/auth';
+import { calcAllowed, guard } from '@/lib/auth';
 import { allModules } from '@/lib/catalog';
 import { designTotals } from '@/lib/geometry';
 import { simulate } from '@/lib/energy';
@@ -28,6 +28,7 @@ export const POST = guard(async function POST(_req: Request, ctx: { params: Prom
   const hit = findDesign(db, id);
   if (!hit) return fail('Design not found.', 404);
   const { project, design } = hit;
+  if (!(await calcAllowed())) return fail('Too many calculations in a short time. Wait a few minutes and try again.', 429);
   const mods = allModules(db.settings);
   if (designTotals(design, mods).modules === 0) return fail('Add at least one panel block before calculating generation.');
   if (!project.weather) {
