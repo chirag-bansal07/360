@@ -29,7 +29,7 @@ export const POST = guard(async function POST(req: Request) {
   if (!String(b.name || '').trim()) return fail('Project name is required.');
   if (!String(b.clientName || '').trim()) return fail('Client name is required.');
   if (!noMap && !placed) return fail('Pick the project location first.');
-  const design = newDesign('Design 1');
+  const design = newDesign('Design 1', b.type);
   if (noMap) {
     // one shed or several: they stand in rows from west to east, "gap" metres apart, the group centred on the site point
     const list: any[] = Array.isArray(b.sheds) ? b.sheds : [b.shed];

@@ -15,13 +15,13 @@ export type Part =
 export type Section = { id: string; title: string; lead: string; parts: Part[] };
 
 // Shown on the cover. Raise the edition when the guide is published again with changes.
-export const EDITION = { number: 'Edition 1.2', date: 'December 2026' };
+export const EDITION = { number: 'Edition 1.3', date: 'December 2026' };
 
 // The chapters, and the sections in each, in reading order.
 export const CHAPTERS: { title: string; ids: string[] }[] = [
   { title: 'Getting started', ids: ['start', 'signin', 'company', 'dashboard'] },
   { title: 'Designing the plant', ids: ['create', 'editor', 'sheds', 'several', 'keepout', 'panels', 'extras', 'phone', 'saving'] },
-  { title: 'Checking the result', ids: ['sun', 'generation', 'view'] },
+  { title: 'Checking the result', ids: ['sun', 'generation', 'view', 'ar'] },
   { title: 'Reports and sharing', ids: ['check', 'report', 'share'] },
   { title: 'Reference', ids: ['settings', 'accuracy', 'privacy', 'keys', 'glossary', 'faq'] },
 ];
@@ -217,7 +217,7 @@ export const SECTIONS: Section[] = [
     id: 'panels', title: 'Placing panels', lead: 'Panels are placed in sets. A set is a grid of rows and columns, and a shed can hold as many sets as you need.',
     parts: [
       { kind: 'steps', items: [
-        'Select the shed and press **Add panel set**. The set starts with 1 row and 1 column.',
+        'Select the shed and press **Add panel set**. The set starts with 1 row and 1 column. In a residential project it starts as a table of 2 rows and 3 columns, facing south.',
         'Choose the module, then enter the rows and columns.',
         'Set the gaps and the mounting structure.',
         'Drag the set into place, or move it with the arrow keys: 0.1 m a step, or 1 m with **Shift**.',
@@ -233,6 +233,16 @@ export const SECTIONS: Section[] = [
         ['Long rail', 'Landscape', 'Follows the roof'], ['Mono rail', 'Portrait', 'Follows the roof'], ['Mini rail', 'Landscape', 'Follows the roof'],
         ['Standing seam', 'Landscape', 'Follows the roof'], ['Reverse tilt', 'Landscape or portrait', '12° to start with, facing away from the roof slope'],
       ] },
+      { kind: 'head', text: 'Stands for flat home roofs' },
+      { kind: 'text', text: 'In a residential project the list of structures begins with stands for a flat concrete roof. All of them hold the panels upright (portrait) at a tilt of 10°, which you can change. **Clear height under the panels** is measured from the roof to the lowest panel edge.' },
+      { kind: 'table', head: ['Stand', 'Clear height', 'Use it for'], rows: [
+        ['Low stand', '0.3 to 1 m', 'A roof that is not needed for anything else'],
+        ['Medium stand', '1 to 2 m', 'Room for cleaning, and for low tanks and pipes'],
+        ['Elevated stand', '2 to 3 m, 2.44 m to start with', 'A roof the family goes on using: you can walk under the panels'],
+        ['High elevated stand', '3 to 6 m', 'Clearing a stair room or a high water tank'],
+        ['Ballast, no drilling', '0.07 to 0.15 m', 'A roof that must not be drilled. Concrete blocks hold the panels down'],
+      ] },
+      { kind: 'important', title: 'The stand is a drawing, not a structural design', text: 'Legs, rafters and purlins are drawn in the smallest steel sizes of the government guidelines. A structural engineer must confirm them for the roof and the local wind.' },
       { kind: 'head', text: 'Taking out single panels' },
       { kind: 'shot', id: 'single', caption: 'Adding and removing single panels', notes: [
         { t: 'Add / remove panels', d: 'Turns the tool on. Press **Esc** when you are done.' },
@@ -258,7 +268,7 @@ export const SECTIONS: Section[] = [
     id: 'phone', title: 'On a phone or tablet', lead: 'Everything works by touch. On a phone, the tools are along the bottom of the screen and the details open as a panel.',
     parts: [
       { kind: 'shot', id: 'phone', side: true, caption: 'Drawing a shed on a phone', notes: [
-        { t: 'Undo, 2D and 3D', d: 'The three dots open the 3D view and the report.' },
+        { t: 'Undo, 2D and 3D', d: 'The three dots open the 3D view and the report, and for a home also the view on the real roof.' },
         { t: 'Crosshair', d: 'It stays in the middle. Move the map under it until it is exactly on a corner of the roof.' },
         { t: 'Set first corner', d: 'Fixes the corner under the crosshair. Move the map to the next corner and press **Add corner**. **Undo** takes back the last one.' },
       ] },
@@ -329,6 +339,30 @@ export const SECTIONS: Section[] = [
         { t: 'Solar access and irradiance', d: 'Colour the panels by how free of shade they are, or by how much sunlight they get. Calculate generation first.' },
       ] },
       { kind: 'shot', id: 'access', tall: 66, caption: 'Solar access map: green panels are free of shadow, red panels are shaded most', notes: [] },
+    ],
+  },
+  {
+    id: 'ar', title: 'The panels on the real roof (AR)', lead: 'For residential projects. Stand on the roof, and the phone’s camera shows the designed panels on it in true size.',
+    parts: [
+      { kind: 'text', text: 'Open the design on the phone and press **See it on the roof (AR)**. Your customer finds the same button in a shared 3D model link.' },
+      { kind: 'head', text: 'On an Android phone' },
+      { kind: 'steps', items: [
+        'Press **Open the camera** and allow the camera. Point it at the roof floor and move the phone slowly until a ring appears.',
+        'Go to the corner marked 1 on the small plan. Put the ring where the walls meet the floor and press **Mark corner 1**.',
+        'Walk to corner 2 and press **Mark corner 2**. The panels appear in their place, facing the right way.',
+        'Walk around and under them. **Hide buttons** clears the screen for a photo.',
+      ] },
+      { kind: 'text', text: 'If a corner cannot be reached, press **Use two other corners**. With **Place by hand** you drag the design with one finger and turn it with two.' },
+      { kind: 'head', text: 'On an iPhone or iPad' },
+      { kind: 'text', text: 'Press **Open the camera** and point it at the floor. Drag the model, and turn it with two fingers, until the orange outline lies along the edges of the roof. The arrow marked N points north.' },
+      { kind: 'table', head: ['What you see', 'What to do'], rows: [
+        ['The ring does not appear', 'Go where there is more light, and point at a part of the floor with marks or joints. A plain, wet or shiny floor is hard for the camera'],
+        ['The side you marked has another length than in the design', 'Mark the corners again. If the length is still different, measure the roof and correct the design'],
+        ['The panels face the wrong way by the compass', 'Press **Turn them round**, or **It is right** if they are correct'],
+        ['The phone cannot show the camera view', 'On Android, use Chrome and update **Google Play Services for AR**. Some phones do not support it'],
+      ] },
+      { kind: 'important', title: 'Watch the edge of the roof, not the screen', text: 'Stand still while you look at the phone, and stay away from edges without a wall. The camera view shows the layout. It is not a measuring tool, and it draws the panels in front of anything that really stands before them.' },
+      { kind: 'tip', title: 'The camera picture stays on the phone', text: 'SunCraft3D does not record or send what the camera sees.' },
     ],
   },
   {

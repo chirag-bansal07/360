@@ -32,14 +32,27 @@ export function findModule(mods: ModuleSpec[], id: string): ModuleSpec {
 export const STRUCTURE_BRAND = 'Sunmount mounting structure';
 // tilt is set only for the structure that tilts the panels by itself
 // gapV = the clear gap between rows a new set of this structure starts with
-export const STRUCTURES: { id: StructureId; name: string; orientation: Block['orientation']; tilt?: number; gapV?: number }[] = [
+// A stand for a flat home roof. The kinds, their clearances and the smallest steel sizes are those of the PM Surya Ghar guidelines
+// (Annexure 3, clause 3.12). Sizes in metres, sections as [web, flange]; plate = thickness of the base plate.
+// min and max limit the clearance: from the roof up to the lowest panel edge.
+export type HomeStand = { clear: number; min: number; max: number; tilt: number; leg: [number, number]; rafter: [number, number]; purlin: [number, number]; plate: number; cross?: boolean };
+type Structure = { id: StructureId; name: string; orientation: Block['orientation']; tilt?: number; gapV?: number; home?: HomeStand };
+export const STRUCTURES: Structure[] = [
   { id: 'longrail', name: 'Long rail', orientation: 'landscape' },
   { id: 'monorail', name: 'Mono rail', orientation: 'portrait' },
   { id: 'minirail', name: 'Mini rail', orientation: 'landscape' },
   { id: 'seam', name: 'Standing seam', orientation: 'landscape' },
   { id: 'reverse', name: 'Reverse tilt', orientation: 'landscape', tilt: 12, gapV: 0.6 },
   { id: 'reversep', name: 'Reverse tilt', orientation: 'portrait', tilt: 12, gapV: 1 },
+  { id: 'rcclow', name: 'Low stand', orientation: 'portrait', gapV: 0.03, home: { clear: 0.6, min: 0.3, max: 1, tilt: 10, leg: [0.07, 0.04], rafter: [0.07, 0.04], purlin: [0.06, 0.04], plate: 0.005 } },
+  { id: 'rccmid', name: 'Medium stand', orientation: 'portrait', gapV: 0.03, home: { clear: 1.5, min: 1, max: 2, tilt: 10, leg: [0.08, 0.05], rafter: [0.07, 0.04], purlin: [0.07, 0.04], plate: 0.006 } },
+  { id: 'rcchigh', name: 'Elevated stand', orientation: 'portrait', gapV: 0.03, home: { clear: 2.44, min: 2, max: 3, tilt: 10, leg: [0.06, 0.06], rafter: [0.08, 0.05], purlin: [0.08, 0.05], plate: 0.008, cross: true } },
+  { id: 'rccsuper', name: 'High elevated stand', orientation: 'portrait', gapV: 0.03, home: { clear: 3.2, min: 3, max: 6, tilt: 10, leg: [0.08, 0.08], rafter: [0.08, 0.04], purlin: [0.06, 0.04], plate: 0.01, cross: true } },
+  { id: 'ballast', name: 'Ballast, no drilling', orientation: 'portrait', gapV: 0.03, home: { clear: 0.15, min: 0.07, max: 0.15, tilt: 10, leg: [0.04, 0.04], rafter: [0.04, 0.04], purlin: [0.04, 0.04], plate: 0.005 } },
 ];
+export const ELIGIBLE_CLEARANCE = 2.44; // an elevated stand gets the PM Surya Ghar subsidy only from 8 feet up
+// The structure a new panel set gets when none was chosen for the design.
+export const usualStructure = (type?: string): StructureId => (type === 'residential' ? 'rcclow' : 'monorail');
 export const findStructure = (id?: StructureId) => STRUCTURES.find((s) => s.id === id) || STRUCTURES[0];
 // Panel sets saved before structures existed are matched by their orientation. Mono rail and mini rail once had their
 // orientations the other way round: a set saved then keeps its panels as drawn and takes the name that fits them.
@@ -56,20 +69,21 @@ export const pictureFor = (p: { imagery?: 'auto' | 'solar' | 'tiles'; designs: D
 
 export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 
-export function newBlock(design: Design, x = 0, z = 0): Block {
-  const n = design.blocks.length + 1, st = findStructure(design.defaultStructure || 'monorail');
+// roof = the structure for this roof, when it is not the design's usual one
+export function newBlock(design: Design, x = 0, z = 0, roof?: StructureId): Block {
+  const n = design.blocks.length + 1, st = findStructure(roof || design.defaultStructure || 'monorail'), h = st.home;
   return {
     id: uid(), name: `Block ${n}`, x, z, azimuth: 180, rows: 1, cols: 1, orientation: st.orientation, structure: st.id,
-    moduleId: design.defaultModuleId, mounting: st.tilt ? 'rows' : 'flush', tilt: st.tilt ?? 5, ownTilt: !!st.tilt, mountHeight: 1,
-    gapH: 0.025, gapV: st.gapV ?? 0.025, aisleRowsEvery: 0, aisleRowsGap: 0.6, aisleColsEvery: 0, aisleColsGap: 0.6, removed: [],
+    moduleId: design.defaultModuleId, mounting: st.tilt ? 'rows' : 'flush', tilt: st.tilt ?? h?.tilt ?? 5, ownTilt: !!st.tilt, mountHeight: 1, ...(h ? { clearance: h.clear } : {}),
+    gapH: h ? 0.03 : 0.025, gapV: st.gapV ?? 0.025, aisleRowsEvery: 0, aisleRowsGap: 0.6, aisleColsEvery: 0, aisleColsGap: 0.6, removed: [],
   };
 }
 
-export function newDesign(name: string): Design {
+export function newDesign(name: string, type?: string): Design {
   const now = new Date().toISOString();
   return {
     id: uid(), name, createdAt: now, updatedAt: now, defaultModuleId: 'm590',
-    inverter: { name: 'String inverter', kw: 100, qty: 1 }, structureName: 'Standard mounting structure',
+    inverter: { name: 'String inverter', kw: type === 'residential' ? 5 : 100, qty: 1 }, structureName: 'Standard mounting structure',
     sheds: [], keepouts: [], blocks: [], obstructions: [], walkways: [], results: null,
   };
 }

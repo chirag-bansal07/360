@@ -3,7 +3,8 @@ import { findModule, structureOf, STRUCTURE_BRAND } from './catalog';
 
 export const rad = (d: number) => (d * Math.PI) / 180;
 export const PANEL_THICK = 0.04;
-export const ROOF_CLEARANCE = 0.1; // panels sit this far above the shed roof
+export const ROOF_CLEARANCE = 0.1; // panels sit this far above the shed roof, unless they stand on a home stand
+export const clearanceOf = (b: Block) => (structureOf(b).home ? b.clearance : undefined) ?? ROOF_CLEARANCE;
 
 export type Slot = { key: string; r: number; c: number; lx: number; ly: number; lz: number };
 export type Layout = { Lu: number; Lv: number; width: number; depth: number; tilt: number; slots: Slot[]; topY: number };
@@ -123,6 +124,12 @@ export function shedAzimuth(shed: Shed): number {
   return Math.round(az * 100) / 100;
 }
 
+// A home stand tilts its panels, so it faces the side of the roof that is nearest to south, whichever side is the long one.
+export function southAzimuth(shed: Shed): number {
+  const a = shedAzimuth(shed);
+  return [a, a + 90, a + 270].map((v) => Math.round((v % 360) * 100) / 100).sort((p, q) => Math.abs(p - 180) - Math.abs(q - 180))[0];
+}
+
 // Height of the shed roof above ground at a point. The roof is one flat plane:
 // lowest at the edge it slopes down towards, rising by the tilt away from that edge.
 export function shedRoofY(shed: Shed, x: number, z: number): number {
@@ -177,7 +184,7 @@ export function fitBlock(b: Block, shed: Shed, m: ModuleSpec): Pick<Block, 'rows
     minX = Math.min(minX, lx); maxX = Math.max(maxX, lx); minZ = Math.min(minZ, lz); maxZ = Math.max(maxZ, lz);
   }
   const availW = maxX - minX - 2 * shed.setback, availD = maxZ - minZ - 2 * shed.setback;
-  const mountHeight = shed.height + ROOF_CLEARANCE;
+  const mountHeight = shed.height + clearanceOf(b);
   const probe = { ...b, mountHeight };
   let cols = 1, rows = 1;
   while (cols < 400 && blockLayout({ ...probe, rows: 1, cols: cols + 1 }, m).width <= availW + 1e-6) cols++;
@@ -221,7 +228,7 @@ export function designTotals(d: Design, mods: ModuleSpec[]) {
     const n = activeCount(b, m, d);
     modules += n; kwp += (n * m.watt) / 1000;
     byModule[m.id] = { name: m.name, qty: (byModule[m.id]?.qty || 0) + n };
-    const st = structureOf(b), sn = `${STRUCTURE_BRAND} · ${st.name} (${st.orientation}${st.tilt ? `, ${Math.round(b.tilt * 10) / 10}° tilt` : ''})`;
+    const st = structureOf(b), sn = `${STRUCTURE_BRAND} · ${st.name} (${st.orientation}${st.tilt || st.home ? `, ${Math.round(b.tilt * 10) / 10}° tilt` : ''}${st.home ? `, ${Math.round(clearanceOf(b) * 100) / 100} m clear` : ''})`;
     if (n) byStructure[sn] = { name: sn, qty: (byStructure[sn]?.qty || 0) + n };
   }
   const acKw = d.inverter.kw * d.inverter.qty;

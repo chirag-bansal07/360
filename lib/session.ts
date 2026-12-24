@@ -13,6 +13,24 @@ function secret(): string {
 }
 const mac = (body: string) => createHmac('sha256', secret()).update(body).digest('base64url');
 
+// A ticket for one AR file. The AR viewer of the iPhone fetches the file by itself, perhaps without the login cookie, so the
+// address carries its own permission: this design, for half an hour. The "ar:" in front keeps tickets and login cookies apart.
+const arMac = (body: string) => createHmac('sha256', HOSTED ? secret() : 'this computer has no login').update('ar:' + body).digest();
+export function signArTicket(userId: string, designId: string, roof: string): string {
+  const body = Buffer.from(JSON.stringify({ u: userId, d: designId, r: roof, e: Math.floor(Date.now() / 1000) + 1800 })).toString('base64url');
+  return `${body}.${arMac(body).toString('base64url')}`;
+}
+export function readArTicket(ticket: string): { userId: string; designId: string; roof: string } | null {
+  const [body, sig] = ticket.split('.');
+  if (!body || !sig || ticket.length > 1000) return null;
+  try {
+    const a = Buffer.from(sig, 'base64url'), b = arMac(body);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+    return typeof p.u === 'string' && typeof p.d === 'string' && typeof p.r === 'string' && p.e > Date.now() / 1000 ? { userId: p.u, designId: p.d, roof: p.r } : null;
+  } catch { return null; }
+}
+
 export function signSession(userId: string, version: number): string {
   const body = Buffer.from(JSON.stringify({ u: userId, v: version, e: Math.floor(Date.now() / 1000) + MAX_AGE })).toString('base64url');
   return `${body}.${mac(body)}`;

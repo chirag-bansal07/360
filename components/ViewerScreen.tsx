@@ -98,6 +98,7 @@ export default function ViewerScreen({ id, share }: { id?: string; share?: strin
           view={view} tool={editing ? 'panels' : 'select'} sun={sun} colorMode={mode} events={events} />
         <div className="hint">{touch ? (editing ? 'Tap a panel to remove it. Tap a faded slot to put it back' : view === '3d' ? 'One finger turns, two move and zoom' : 'Drag to move. Pinch to zoom') : editing ? 'Click a panel to remove it · click a faded slot to add a panel · changes save by themselves' : view === '3d' ? 'Drag to rotate · right-drag to pan · scroll to zoom' : 'Drag to pan · scroll to zoom'}</div>
         {phone && saveErr && <div className="m-warn" role="alert"><span>Your changes are not saved yet. {saveErr}</span>{clash.current ? <button className="ebtn" onClick={() => { unsaved.current = 0; window.location.reload(); }}>Reload</button> : <button className="ebtn" onClick={() => save()}>Try again</button>}</div>}
+        {project.type === 'residential' && t.modules > 0 && <Link className="ar-open" href={share ? `/view/${share}/ar` : `/designs/${id}/ar`}><I d={ICON.ar} />See it on the roof</Link>}
         {phone && <button className="m-float" onClick={() => scene.current?.engine()?.fit()} aria-label="Show the whole layout"><I d={ICON.fit} /></button>}
       </div>
       <Side phone={phone} title={project.name} note={`${fmt(t.kwp)} kWp · ${t.modules} modules`} state={sheet} onState={setSheet} key="side">

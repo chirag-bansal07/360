@@ -13,7 +13,7 @@ export const POST = guard(async function POST(req: Request, ctx: { params: Promi
   if (!project) return fail('Project not found.', 404);
   if (project.designs.length >= 100) return fail('A project can hold at most 100 designs. Delete one you no longer need.');
   const given = String(b.name || '').trim().slice(0, 120), name = given || nextName('Design', project.designs);
-  let design = newDesign(name);
+  let design = newDesign(name, project.type);
   if (b.copyFrom) {
     const src = project.designs.find((d) => d.id === b.copyFrom);
     if (!src) return fail('Design to copy was not found.', 404);

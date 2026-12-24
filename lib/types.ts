@@ -1,7 +1,8 @@
 export type ModuleSpec = { id: string; name: string; watt: number; length: number; width: number; custom?: boolean };
 
 // Sunmount mounting structure a panel set sits on. It decides the panel orientation.
-export type StructureId = 'longrail' | 'monorail' | 'minirail' | 'seam' | 'reverse' | 'reversep';
+// The last five are the stands for homes: see HOME_STANDS in catalog.ts.
+export type StructureId = 'longrail' | 'monorail' | 'minirail' | 'seam' | 'reverse' | 'reversep' | 'ballast' | 'rcclow' | 'rccmid' | 'rcchigh' | 'rccsuper';
 
 export type Block = {
   id: string;
@@ -25,6 +26,7 @@ export type Block = {
   removed: string[]; // "row-col" keys of panels taken out by hand
   shedId?: string; // when set, the grid is fitted to this shed and confined to its outline
   structure?: StructureId;
+  clearance?: number; // on a home stand: metres from the flat roof up to the lowest panel edge
   ownTilt?: boolean; // on a sloped shed: the set keeps its own tilt and direction instead of lying on the roof
   roofRise?: [number, number]; // with ownTilt: how fast the roof under the set rises, per metre along a row and per metre towards the facing side
 };

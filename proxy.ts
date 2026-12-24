@@ -4,7 +4,8 @@ import { COOKIE, HOSTED, verifySession } from '@/lib/session';
 // Guards every page and the data API.
 //  - On this computer: requests must be addressed to a local host name (stops DNS-rebinding from other sites).
 //  - Hosted: every page and API call needs a signed login cookie, except the sign-in page and its API,
-//    and shared links (/view, /report and /api/share), which are opened by people without an account.
+//    and shared links (/view, /report and /api/share), which are opened by people without an account. An AR file (/api/ar) carries
+//    a signed ticket in its address instead of the cookie.
 //    This guard runs near the visitor and does not use the database. Whether the cookie is still the user's current
 //    session is checked by every API handler (guard() in lib/auth.ts). Pages themselves hold no data.
 //  - Always: changes (POST / PUT / DELETE) must come from the app's own pages (stops other sites from changing data).
@@ -33,7 +34,7 @@ export async function proxy(req: NextRequest) {
   }
 
   if (HOSTED) {
-    const shared = pathname.startsWith('/view/') || pathname.startsWith('/report/') || pathname.startsWith('/api/share/') || pathname === '/guide' || pathname.startsWith('/guide/'); // the user guide holds no data
+    const shared = pathname.startsWith('/view/') || pathname.startsWith('/report/') || pathname.startsWith('/api/share/') || pathname.startsWith('/api/ar/') || pathname === '/guide' || pathname.startsWith('/guide/'); // the user guide holds no data
     if (shared) return NextResponse.next();
     const open = pathname === '/login' || pathname.startsWith('/api/auth/');
     let signedIn = false;

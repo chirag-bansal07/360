@@ -1,11 +1,11 @@
 // Where panel sets, obstructions and walkways may stand: panel sets stay on their shed, and nothing overlaps.
 import type { Block, Design, ModuleSpec, Pt } from './types';
 import { findModule } from './catalog';
-import { blockLayout, blockSlots, blockYaw, boxPlan, pointInPoly, polyCentre, rad, toWorld } from './geometry';
+import { blockLayout, blockSlots, blockYaw, boxPlan, clearanceOf, pointInPoly, polyCentre, rad, toWorld } from './geometry';
 import { shedYaw } from './sheds';
 
 export type Ref = { kind: string; id: string };
-export type Foot<P extends Ref = Ref> = { p: P; name: string; x: number; z: number; yaw: number; corners: Pt[] };
+export type Foot<P extends Ref = Ref> = { p: P; name: string; x: number; z: number; yaw: number; corners: Pt[]; under?: number; tall?: number }; // under = free height below a raised panel set, tall = height of an item on the roof
 const same = (a: Ref, b: Ref) => a.kind === b.kind && a.id === b.id;
 
 // Footprint of a shed, panel set, obstruction or walkway on the plan: centre, turn and the corners as drawn.
@@ -13,7 +13,7 @@ export function footprint<P extends Ref>(d: Design, mods: ModuleSpec[], p: P): F
   if (p.kind === 'block') {
     const b = d.blocks.find((q) => q.id === p.id); if (!b) return null;
     const L = blockLayout(b, findModule(mods, b.moduleId)), yaw = blockYaw(b.azimuth), hw = L.width / 2, hd = L.depth / 2;
-    return { p, name: b.name, x: b.x, z: b.z, yaw, corners: [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, lz]) => toWorld(b.x, b.z, yaw, lx, lz)) };
+    return { p, name: b.name, x: b.x, z: b.z, yaw, under: b.shedId ? clearanceOf(b) : 0, corners: [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([lx, lz]) => toWorld(b.x, b.z, yaw, lx, lz)) };
   }
   if (p.kind === 'shed') {
     const s = d.sheds.find((q) => q.id === p.id); if (!s) return null;
@@ -21,7 +21,7 @@ export function footprint<P extends Ref>(d: Design, mods: ModuleSpec[], p: P): F
     return { p, name: s.name, x, z, yaw: shedYaw(s), corners: s.points };
   }
   const o = (p.kind === 'obstruction' ? d.obstructions : p.kind === 'walkway' ? d.walkways : []).find((q) => q.id === p.id);
-  return o ? { p, name: o.name, x: o.x, z: o.z, yaw: -rad(o.rotation), corners: boxPlan(d, o) } : null; // on a sloped roof the item is tipped with it
+  return o ? { p, name: o.name, x: o.x, z: o.z, yaw: -rad(o.rotation), tall: p.kind === 'walkway' ? 0.3 : o.h, corners: boxPlan(d, o) } : null; // on a sloped roof the item is tipped with it
 }
 
 function allFeet(d: Design, mods: ModuleSpec[]): Foot[] {
@@ -47,12 +47,15 @@ function overlap(a: Pt[], b: Pt[], dx = 0, dz = 0): boolean {
   return true;
 }
 
+// A tank or a walkway may stand under panels that are raised well above it.
+const passes = (a: Foot, b: Foot) => (a.under ?? 0) > (b.tall ?? Infinity) + 0.1 || (b.under ?? 0) > (a.tall ?? Infinity) + 0.1;
+
 // Message when one of the moved items overlaps anything else, or null when all are clear.
 export function overlapError(d: Design, mods: ModuleSpec[], moved: Ref[]): string | null {
   const feet = allFeet(d, mods).map((f) => ({ ...f, corners: inset(f.corners) }));
   for (const m of feet) {
     if (!moved.some((p) => same(p, m.p))) continue;
-    for (const o of feet) if (o !== m && overlap(m.corners, o.corners)) return `“${m.name}” would overlap “${o.name}”. Nothing may overlap.`;
+    for (const o of feet) if (o !== m && !passes(m, o) && overlap(m.corners, o.corners)) return `“${m.name}” would overlap “${o.name}”. Nothing may overlap.`;
   }
   return null;
 }
@@ -94,7 +97,7 @@ export function separate(before: Design, after: Design, mods: ModuleSpec[], shed
 // on the shed). Returns its own place when that is already clear, and null when there is no room nearby.
 export function freeSpot(d: Design, mods: ModuleSpec[], p: Ref): { x: number; z: number } | null {
   const feet = allFeet(d, mods), me = feet.find((f) => same(f.p, p)); if (!me) return null;
-  const others = feet.filter((f) => f !== me).map((f) => inset(f.corners)), mine = inset(me.corners);
+  const others = feet.filter((f) => f !== me && !passes(f, me)).map((f) => inset(f.corners)), mine = inset(me.corners);
   const hit = (dx: number, dz: number) => others.some((o) => overlap(mine, o, dx, dz));
   if (!hit(0, 0)) return { x: me.x, z: me.z };
   const b = p.kind === 'block' ? d.blocks.find((q) => q.id === p.id) : null, shed = b?.shedId ? d.sheds.find((q) => q.id === b.shedId) : null;

@@ -1,8 +1,8 @@
 // Working with sheds and other picked items: moving, lining up, turning, resizing and copying. Pure maths, no screen code.
 // A shed always takes everything on its roof with it: panel sets, obstructions, walkways and no-panel areas.
 import type { Block, Design, Keepout, ModuleSpec, Pt, Shed } from './types';
-import { findModule } from './catalog';
-import { blockLayout, blockYaw, edgeLengths, insidePoint, pointInPoly, polyCentre, rad, ROOF_CLEARANCE, shedRoofY, shedUnder, toWorld } from './geometry';
+import { findModule, structureOf } from './catalog';
+import { blockLayout, blockYaw, clearanceOf, edgeLengths, insidePoint, pointInPoly, polyCentre, rad, ROOF_CLEARANCE, shedRoofY, shedUnder, toWorld } from './geometry';
 import { footprint, moveError, overlapError, shedError, type Foot, type Ref } from './placement';
 
 export type PickKind = 'block' | 'obstruction' | 'walkway' | 'shed' | 'keepout';
@@ -26,11 +26,13 @@ export function nextName(prefix: string, used: { name: string }[], from = used.l
 // Flat roof: only the height follows the shed. Sloped roof: the set also lies in the roof plane (same tilt and direction).
 export function refit(d: Design, mods: ModuleSpec[], only?: string): Design {
   return {
-    ...d, blocks: d.blocks.map((b) => {
+    ...d, blocks: d.blocks.map((b0) => {
+      let b = b0;
       if (!b.shedId || (only && b.shedId !== only)) return b;
       const shed = d.sheds.find((s) => s.id === b.shedId);
       if (!shed) return b;
-      if (!((shed.tilt || 0) > 0)) return { ...b, roofRise: undefined, mountHeight: r2(shed.height + ROOF_CLEARANCE) };
+      if (!((shed.tilt || 0) > 0)) return { ...b, roofRise: undefined, mountHeight: r2(shed.height + clearanceOf(b)) };
+      if (structureOf(b).home) { const { clearance, ...rest } = b; b = { ...rest, structure: 'monorail', orientation: 'portrait', ownTilt: false }; } // these stands are for flat roofs: on a slope the panels go on rails
       if (b.ownTilt) { // keeps its own tilt and direction; every panel stands just clear of the sloped roof
         const T = Math.tan(rad(shed.tilt!)), a = rad(shed.slopeAz ?? 180), gx = -Math.sin(a) * T, gz = Math.cos(a) * T;
         const yaw = blockYaw(b.azimuth), c = Math.cos(yaw), s = Math.sin(yaw), r5 = (v: number) => Math.round(v * 1e5) / 1e5;

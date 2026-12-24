@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Design, ModuleSpec, Pt, Results } from './types';
-import { findModule } from './catalog';
+import { findModule, structureOf } from './catalog';
+import { mountParts, partMatrix, type Part } from './mount';
 import { shedRoofY, shedUnder, shedNormal, blockSlots, blockYaw, designBounds, polyCentre, pointInPoly, rad, PANEL_THICK } from './geometry';
 import { tileXY, metresPerPixel } from './mercator';
 import { imageryInfo, forgetImagery } from './imageryInfo';
@@ -469,8 +470,22 @@ export class Engine {
         ghost.computeBoundingSphere();
         group.add(ghost); this.ghosts.push(ghost); this.pickables.push(ghost);
       }
+      // a home stand with its legs, rafters and concrete blocks
+      const home = !!structureOf(b).home;
+      if (home) {
+        const all = mountParts(b, L, on), one = new THREE.BoxGeometry(1, 1, 1);
+        const put = (parts: Part[], color: string) => {
+          if (!parts.length) return;
+          const mesh = new THREE.InstancedMesh(one.clone(), new THREE.MeshLambertMaterial({ color }), parts.length);
+          parts.forEach((p, i) => mesh.setMatrixAt(i, dummy.matrix.fromArray(partMatrix(p))));
+          mesh.castShadow = mesh.receiveShadow = true;
+          group.add(mesh);
+        };
+        put(all.filter((p) => p.kind !== 'block'), '#a9b2ba'); put(all.filter((p) => p.kind === 'block'), '#c3bfb6');
+        one.dispose();
+      }
       // support posts so raised panels do not look like they float
-      if (b.mountHeight >= 0.3 && !onShed) {
+      if (b.mountHeight >= 0.3 && !onShed && !home) {
         const nx = Math.max(1, Math.round(L.width / 4));
         const backH = b.mounting === 'flush' ? L.topY : b.mountHeight + L.Lv * Math.sin(L.tilt);
         const posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.08, 1, 0.08), new THREE.MeshLambertMaterial({ color: '#8d969e' }), (nx + 1) * 2);
