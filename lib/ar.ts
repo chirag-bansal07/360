@@ -6,8 +6,9 @@ import { blockSlots, blockYaw, edgeLengths, PANEL_THICK, polyArea, shedRoofY } f
 import { mountParts, type PartKind, type V3 } from './mount';
 
 export type ArBox = { kind: PartKind | 'panel'; turned?: boolean; at: V3; x: V3; y: V3; z: V3 }; // turned = the panel lies on its long side
-export type ArModel = { roof: { id: string; name: string; flat: boolean }; edge: V3[]; boxes: ArBox[]; panels: number; kwp: number; radius: number };
+export type ArModel = { roof: { id: string; name: string; flat: boolean }; edge: V3[]; boxes: ArBox[]; panels: number; kwp: number; radius: number; big: boolean }; // big = too much for a phone: nothing is drawn
 export const AR_MAX_PANELS = 400;
+export const AR_MAX_BOXES = 2500; // panels and steel together: at most about 3.8 MB as a file; the host answers with 4.5 MB at most
 
 // The roofs that carry panels, the one with the most panels first.
 export function arRoofs(d: Design, mods: ModuleSpec[]): { shed: Shed; panels: number }[] {
@@ -21,19 +22,24 @@ export function arModel(d: Design, mods: ModuleSpec[], roofId: string): ArModel 
   const xs = shed.points.map((p) => p[0]), zs = shed.points.map((p) => p[1]);
   const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2, base = shed.height;
   const boxes: ArBox[] = [];
-  let panels = 0, kwp = 0;
+  let panels = 0, kwp = 0, big = false;
   for (const b of d.blocks) {
     if (b.shedId !== shed.id) continue;
-    const m = findModule(mods, b.moduleId), { L, active } = blockSlots(b, m, d), yaw = blockYaw(b.azimuth), c = Math.cos(yaw), s = Math.sin(yaw);
+    const m = findModule(mods, b.moduleId), { L, active } = blockSlots(b, m, d);
+    panels += active.length; kwp += (active.length * m.watt) / 1000;
+    if (panels > AR_MAX_PANELS) big = true;
+    if (big) continue;
+    const yaw = blockYaw(b.azimuth), c = Math.cos(yaw), s = Math.sin(yaw);
     const turn = ([x, y, z]: V3): V3 => [x * c + z * s, y, -x * s + z * c];
     const put = (p: ArBox) => { const [x, y, z] = turn(p.at); boxes.push({ ...p, at: [x + b.x - cx, y - base, z + b.z - cz], x: turn(p.x), y: turn(p.y), z: turn(p.z) }); };
     const st = Math.sin(L.tilt), ct = Math.cos(L.tilt);
     for (const q of active) put({ kind: 'panel', turned: b.orientation === 'landscape', at: [q.lx, q.ly, q.lz], x: [L.Lu, 0, 0], y: [0, ct * PANEL_THICK, st * PANEL_THICK], z: [0, -st * L.Lv, ct * L.Lv] });
-    mountParts(b, L, active).forEach(put);
-    panels += active.length; kwp += (active.length * m.watt) / 1000;
+    mountParts(b, L, active, AR_MAX_BOXES - boxes.length).forEach(put);
+    if (boxes.length > AR_MAX_BOXES) big = true;
   }
+  if (big) boxes.length = 0;
   const edge = shed.points.map(([x, z]): V3 => [x - cx, shedRoofY(shed, x, z) - base, z - cz]);
-  return { roof: { id: shed.id, name: shed.name, flat: !((shed.tilt || 0) > 0) }, edge, boxes, panels, kwp, radius: Math.max(...edge.map((p) => Math.hypot(p[0], p[2]))) };
+  return { roof: { id: shed.id, name: shed.name, flat: !((shed.tilt || 0) > 0) }, edge, boxes, panels, kwp, big, radius: Math.max(...edge.map((p) => Math.hypot(p[0], p[2]))) };
 }
 
 // ---------- the two corners the user marks ----------

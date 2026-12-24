@@ -473,7 +473,7 @@ export class Engine {
       // a home stand with its legs, rafters and concrete blocks
       const home = !!structureOf(b).home;
       if (home) {
-        const all = mountParts(b, L, on), one = new THREE.BoxGeometry(1, 1, 1);
+        const all = mountParts(b, L, on, 60000), one = new THREE.BoxGeometry(1, 1, 1);
         const put = (parts: Part[], color: string) => {
           if (!parts.length) return;
           const mesh = new THREE.InstancedMesh(one.clone(), new THREE.MeshLambertMaterial({ color }), parts.length);

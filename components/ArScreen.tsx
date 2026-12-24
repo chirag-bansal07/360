@@ -90,7 +90,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   const up = (e: RPointer) => fingers.current.delete(e.pointerId);
 
   if (!design || !project) return <div className="arp"><div className="arp-in">{error ? <div className="error">{error}</div> : <p className="muted">Loading…</p>}</div></div>;
-  const ok = project.type === 'residential' && !!model && model.panels <= AR_MAX_PANELS;
+  const ok = project.type === 'residential' && !!model && !model.big;
   return (
     <div className="arp">
       <div className="viewer-top"><Link className="btn sm" href={home} aria-label="Back to the design">←<span className="wide-only"> Back</span></Link><b className="arp-name">{project.name}</b></div>
@@ -98,7 +98,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
         <h1>See the panels on your roof</h1>
         {project.type !== 'residential' ? <p>The camera view is made for home roofs. This project is commercial.</p>
           : !model ? <><p>This design has no panels on a roof yet.</p>{!share && <Link className="btn primary" href={`/designs/${id}/edit`}>Add panels</Link>}</>
-          : !ok ? <p>The camera view shows up to {AR_MAX_PANELS} panels. This roof has {model.panels}.</p> : <>
+          : !ok ? <p>{model.panels > AR_MAX_PANELS ? `The camera view shows up to ${AR_MAX_PANELS} panels. This roof has ${model.panels}.` : 'This layout has too many separate stands for the camera view. Put the panels closer together, in fewer and larger sets.'}</p> : <>
             <p className="arp-lead">{model.panels} panel{model.panels > 1 ? 's' : ''}, {fmt(model.kwp)} kWp, shown in true size{roofs.length > 1 ? ` on ${roof.shed.name}` : ''}.</p>
             {roofs.length > 1 && <div className="seg arp-roofs">{roofs.map((r) => <button key={r.shed.id} className={r === roof ? 'on' : ''} onClick={() => { setRoofId(r.shed.id); setSide(0); }}>{r.shed.name}</button>)}</div>}
             <Plan model={model} pair={way === 'apple' ? null : pair} />

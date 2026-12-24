@@ -30,7 +30,8 @@ export function spread(a: number, b: number, over: number): number[] {
 }
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-export function mountParts(b: Block, L: Layout, active: Slot[]): Part[] {
+// It stops soon after `max` parts: panels with very wide gaps would otherwise ask for hundreds of thousands of legs.
+export function mountParts(b: Block, L: Layout, active: Slot[], max = Infinity): Part[] {
   if (!active.length) return [];
   const home = structureOf(b).home, floor = b.mountHeight - clearanceOf(b), out: Part[] = [];
   const s = Math.sin(L.tilt), c = Math.cos(L.tilt), down: V3 = [0, -s, c], normal: V3 = [0, c, s]; // down the slope, and out of the panel face
@@ -38,6 +39,7 @@ export function mountParts(b: Block, L: Layout, active: Slot[]): Part[] {
   // panels that hang together: a table is the whole set, or one row when every row has its own tilt
   const rowsOf = b.mounting === 'flush' ? [[...new Set(active.map((q) => q.r))]] : [...new Set(active.map((q) => q.r))].map((r) => [r]);
   for (const rows of rowsOf) {
+    const inTable = new Set(rows);
     const cols = [...new Set(active.filter((q) => rows.includes(q.r)).map((q) => q.c))].sort((a, z) => a - z);
     const runs: number[][] = [];
     for (const k of cols) { const l = runs[runs.length - 1]; if (l && l[l.length - 1] === k - 1) l.push(k); else runs.push([k]); }
@@ -45,6 +47,7 @@ export function mountParts(b: Block, L: Layout, active: Slot[]): Part[] {
       // two purlins (or rails) under every row of panels
       const depth = PANEL_THICK / 2, P = home?.purlin ?? [0.04, 0.04];
       for (const r of rows) {
+        if (out.length > max) return out;
         let from: Slot | null = null, to: Slot | null = null;
         const lay = () => {
           if (!from || !to) return;
@@ -64,7 +67,9 @@ export function mountParts(b: Block, L: Layout, active: Slot[]): Part[] {
       }
       if (!home) continue;
       // frames across the rows: a rafter on two or more legs
-      const at = (k: number) => active.filter((q) => rows.includes(q.r) && q.c === k).sort((a, z) => a.r - z.r);
+      const column = new Map<number, Slot[]>(run.map((k) => [k, []]));
+      for (const q of [...active].sort((a, z) => a.r - z.r)) if (inTable.has(q.r)) column.get(q.c)?.push(q);
+      const at = (k: number) => column.get(k)!;
       const left = at(run[0])[0].lx - L.Lu / 2, right = at(run[run.length - 1])[0].lx + L.Lu / 2;
       const under = depth + home.purlin[0], drop = under + home.rafter[0], frames = spread(left, right, Math.min(0.6, (right - left) * 0.2));
       const feet: V3[][] = [];
@@ -75,6 +80,7 @@ export function mountParts(b: Block, L: Layout, active: Slot[]): Part[] {
         out.push(bar('rafter', top, low, home.rafter[1], home.rafter[0], X));
         const legs: V3[] = [];
         for (const v of spread(0, len, clamp(len * 0.15, 0.1, 0.6))) {
+          if (out.length > max) return out;
           const head = add(add(top, down, v), normal, -home.rafter[0] / 2), free = head[1] - floor;
           const foot = home.clear < 0.2 ? clamp(free * 0.8, 0.03, 0.15) : Math.min(FOOT[1], free * 0.5);
           const base = floor + foot + home.plate;

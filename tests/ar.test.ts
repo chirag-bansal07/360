@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILTIN_MODULES as mods, newBlock, newDesign } from '../lib/catalog';
-import { angleGap, arModel, arRoofs, cameraHeading, cornerPairs, marksSwapped, place, sideFault, solvePose, turnTo } from '../lib/ar';
+import { angleGap, arModel, arRoofs, AR_MAX_BOXES, cameraHeading, cornerPairs, marksSwapped, place, sideFault, solvePose, turnTo } from '../lib/ar';
 import { readArTicket, signArTicket } from '../lib/session';
 import { rectPoints, refit } from '../lib/sheds';
 import { usdz } from '../lib/usdz';
@@ -81,4 +81,29 @@ test('an AR ticket opens one design and cannot be changed', () => {
   assert.deepEqual(readArTicket(t), { userId: 'u1', designId: 'd1', roof: 'r' });
   const [body, sig] = t.split('.'), other = Buffer.from(JSON.stringify({ u: 'u2', d: 'd1', r: 'r', e: 9e9 })).toString('base64url');
   assert.equal(readArTicket(`${other}.${sig}`), null); assert.equal(readArTicket(body), null); assert.equal(readArTicket(''), null);
+});
+
+// one big flat roof with the given sets on it
+const field = (size: number, sets: object[]) => {
+  const d = newDesign('T', 'residential');
+  d.sheds = [{ id: 'r', name: 'Roof', points: rectPoints(0, 0, size, size, 0), height: 5, setback: 0 }];
+  d.blocks = sets.map((s, i) => ({ ...newBlock(d, 0, 0, 'rcchigh'), id: `b${i}`, shedId: 'r', ...s }));
+  return d;
+};
+test('panels far apart cannot make an endless AR file: the steel counts as well', () => {
+  for (const [size, set] of [[1200, { rows: 20, cols: 20, gapH: 20, gapV: 20 }], [3000, { rows: 20, cols: 20, gapH: 50, gapV: 50 }], [30000, { rows: 1, cols: 400, gapH: 50 }]] as const) {
+    const t = Date.now(), m = arModel(field(size, [set]), mods, 'r')!;
+    assert.equal(m.big, true); assert.equal(m.boxes.length, 0);
+    assert.ok(Date.now() - t < 1500, `took ${Date.now() - t} ms`);
+  }
+  assert.equal(arModel(field(200, [{ rows: 5, cols: 100 }]), mods, 'r')!.big, true, 'more than 400 panels');
+});
+test('every AR file that is made fits in one answer of the host (4.5 MB)', () => {
+  const small = (n: number) => Array.from({ length: n }, (_, i) => ({ rows: 1, cols: 1, x: (i % 20) * 6.123 - 60, z: Math.floor(i / 20) * 6.123 - 60, azimuth: 173.7 }));
+  let n = 400; while (arModel(field(300, small(n)), mods, 'r')!.big) n -= 1;
+  const m = arModel(field(300, small(n)), mods, 'r')!, size = usdz(m).length;
+  assert.ok(n > 100 && m.boxes.length > AR_MAX_BOXES * 0.95, `${n} sets, ${m.boxes.length} boxes`);
+  assert.ok(size < 4.4e6, `${size} bytes`);
+  const whole = arModel(field(260, [{ rows: 2, cols: 200 }]), mods, 'r')!;
+  assert.equal(whole.big, false); assert.equal(whole.panels, 400);
 });
