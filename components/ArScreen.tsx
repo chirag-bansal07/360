@@ -8,6 +8,7 @@ import { api, fmt } from '@/lib/client';
 import { arModel, arRoofs, AR_MAX_PANELS, cornerPairs, type ArModel, type CornerPair } from '@/lib/ar';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
 import type { ArInfo, ArScene } from '@/lib/arScene';
+import type { Take } from '@/lib/arCapture';
 import { I, useSureTaps } from './EditorTouch';
 
 type Way = 'asking' | 'live' | 'apple' | 'none';
@@ -17,6 +18,8 @@ function appleViewer(): boolean {
   if ((window as any).webkit?.messageHandlers) return /CriOS\/|EdgiOS\/|FxiOS\/|GSA\/|DuckDuckGo\//.test(navigator.userAgent);
   return !!document.createElement('a').relList?.supports?.('ar');
 }
+const NO_CAMERA = 'Chrome did not give this page the camera picture. Allow the camera in the site settings and open the camera view again. Or press Hide buttons and use the screen recorder of the phone.';
+const ICONS = { video: 'M4 7h11v10H4zM15 11l5-3v8l-5-3', pano: 'M3 6c6 2.5 12 2.5 18 0v12c-6-2.5-12-2.5-18 0z', x: 'M6 6l12 12M18 6L6 18' };
 const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
 
 export default function ArScreen({ id, share }: { id?: string; share?: string }) {
@@ -24,6 +27,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   const [way, setWay] = useState<Way>('asking'), [roofId, setRoofId] = useState(''), [side, setSide] = useState(0);
   const [live, setLive] = useState(false), [info, setInfo] = useState<ArInfo | null>(null), [said, setSaid] = useState(''), [fault, setFault] = useState('');
   const [bare, setBare] = useState(false), [outline, setOutline] = useState(true), [file, setFile] = useState(''), [link, setLink] = useState('');
+  const [takes, setTakes] = useState<Take[]>([]), [fresh, setFresh] = useState(''), [word, setWord] = useState(''); // videos and panoramas of this visit; fresh = the one just made; word = what went wrong with one
   const root = useRef<HTMLDivElement>(null), ar = useRef<ArScene | null>(null), fingers = useRef(new Map<number, { x: number; y: number }>());
 
   useSureTaps();
@@ -37,7 +41,8 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
     if (appleViewer()) { setWay('apple'); return; }
     import('@/lib/arScene').then((m) => m.arOnThisPhone()).then((yes) => setWay(yes ? 'live' : 'none'), () => setWay('none'));
   }, []);
-  useEffect(() => () => { ar.current?.dispose(); ar.current = null; }, []);
+  const kept = useRef<Take[]>([]); kept.current = takes;
+  useEffect(() => () => { ar.current?.dispose(); ar.current = null; kept.current.forEach((t) => URL.revokeObjectURL(t.url)); }, []);
   // iPhone: the address of the file is fetched before the tap, because the viewer opens only straight from a tap
   const type = project?.type, rid = roof?.shed.id;
   useEffect(() => {
@@ -51,12 +56,13 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
 
   const openLive = async () => {
     if (!model || !pair || !project || !root.current) return;
-    setFault(''); setSaid(''); setBare(false); setOutline(true); setLive(true);
+    setFault(''); setSaid(''); setWord(''); setFresh(''); setBare(false); setOutline(true); setLive(true);
     const now = new Date(), day = dayOfYear(now.getMonth(), now.getDate()), hour = now.getUTCHours() + now.getUTCMinutes() / 60 + project.utcOffset;
     try {
       const { ArScene } = await import('@/lib/arScene');
       ar.current?.dispose();
-      const s = ar.current = new ArScene(root.current, model, pair, sunVector(project.lat, day, clockToSolar(hour, day, project.lng, project.utcOffset)), setInfo, () => { setLive(false); fingers.current.clear(); });
+      const s = ar.current = new ArScene(root.current, model, pair, sunVector(project.lat, day, clockToSolar(hour, day, project.lng, project.utcOffset)), setInfo, () => { setLive(false); fingers.current.clear(); },
+        (t) => { if (typeof t === 'string') { setWord(t); return; } setWord(''); setTakes((l) => [t, ...l]); setFresh(t.url); navigator.vibrate?.(30); });
       setInfo(s.info);
       await s.start();
     } catch (e: any) {
@@ -77,9 +83,12 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   };
 
   const mark = async () => { const why = await ar.current?.mark(); setSaid(why && why !== 'ended' ? why : ''); if (why === '') navigator.vibrate?.(30); };
+  // from here until the end of the recording the panels cannot be moved
+  const record = (kind: 'video' | 'pano') => { fingers.current.clear(); setWord(info?.film ? ar.current?.record(kind) || '' : NO_CAMERA); };
+  const forget = (t: Take) => { URL.revokeObjectURL(t.url); setTakes((l) => l.filter((q) => q !== t)); setFresh(''); };
   const nextSide = useCallback(() => { const n = (side + 1) % pairs.length; setSide(n); ar.current?.again(pairs[n]); setSaid(''); }, [side, pairs]);
   // placed: one finger moves the design over the roof, two fingers turn it
-  const down = (e: RPointer) => { if ((e.target as HTMLElement).closest('button')) return; if (bare) { setBare(false); return; } fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
+  const down = (e: RPointer) => { if (info?.take || fresh || (e.target as HTMLElement).closest('button')) return; if (bare) { setBare(false); return; } fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
   const move = (e: RPointer) => {
     const f = fingers.current, was = f.get(e.pointerId); if (!was || info?.step !== 'placed') return;
     const at = { x: e.clientX, y: e.clientY }, W = window.innerWidth, H = window.innerHeight;
@@ -90,7 +99,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   const up = (e: RPointer) => fingers.current.delete(e.pointerId);
 
   if (!design || !project) return <div className="arp"><div className="arp-in">{error ? <div className="error">{error}</div> : <p className="muted">Loading…</p>}</div></div>;
-  const ok = project.type === 'residential' && !!model && !model.big;
+  const ok = project.type === 'residential' && !!model && !model.big, just = takes.find((t) => t.url === fresh);
   return (
     <div className="arp">
       <div className="viewer-top"><Link className="btn sm" href={home} aria-label="Back to the design">←<span className="wide-only"> Back</span></Link><b className="arp-name">{project.name}</b></div>
@@ -108,6 +117,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
                 <li>Stand on the roof and open the camera. Move the phone slowly until it finds the floor.</li>
                 <li>Mark corner 1 ({pair.from}), where the walls meet the floor. Walk {fmt(pair.length, 1)} m to corner 2 ({pair.to}) and mark it.</li>
                 <li>The panels appear in their place. Walk around and under them.</li>
+                <li>Press <b>Video</b> or <b>Panorama</b> to keep what you see, with the panels in it.</li>
               </ol>
               <button className="btn primary arp-go" onClick={openLive}>Open the camera</button>
               {pairs.length > 1 && <button className="btn arp-go" onClick={nextSide}>Use two other corners</button>}
@@ -117,6 +127,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
                 <li>Stand on the roof, open the camera and point it at the floor. Move slowly until the panels appear.</li>
                 <li>Drag the model, and turn it with two fingers, until the orange outline lies along the roof edges. The arrow marked N points north.</li>
                 <li>Walk around and under the panels.</li>
+                <li>For a video, hold the round button of Apple’s camera view. A tap on it takes a photo.</li>
               </ol>
               <button className="btn primary arp-go" onClick={openApple} disabled={!file}>{file || fault ? 'Open the camera' : 'Preparing…'}</button>
             </>}
@@ -126,18 +137,22 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
               {link && <p className="arp-link">Copied: <span>{link}</span><br />Anyone with this link can see the design in 3D, without signing in.</p>}
             </>}
             {fault && <div className="error" role="alert">{fault}</div>}
+            {!live && word && <div className="error" role="alert">{word}</div>}
+            {!live && takes.length > 0 && <section className="arp-takes"><h2>Your recordings</h2><p className="muted small">They are only on this phone. Save them before you leave this page.</p>{takes.map((t) => <Shot key={t.url} take={t} name={project.name} onForget={() => forget(t)} />)}</section>}
             <p className="muted small">Use the camera view to show the layout, not to measure. Stay away from the roof edge while you look at the screen.</p>
           </>}
         {settings?.company.name && <p className="muted small">Design by {settings.company.name}</p>}
       </div>
       <div ref={root} className={`arv${live ? ' on' : ''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-        {live && info && model && pair && !bare && <>
+        {live && info?.take && <Recording info={info} ar={ar.current} />}
+        {live && !info?.take && just && <div className="arv-shot"><Shot take={just} name={project.name} onForget={() => forget(just)} /><button className="arv-main" onClick={() => setFresh('')}>Back to the camera</button></div>}
+        {live && info && model && pair && !bare && !info.take && !just && <>
           <div className="arv-top">
             {info.step === 'placed' ? <div className="arv-chip"><b>{model.panels} panels</b> {fmt(model.kwp)} kWp</div> : <Plan model={model} pair={pair} at={info.step === 'corner1' ? 1 : 2} small />}
-            <button className="arv-x" onClick={() => ar.current?.stop()} aria-label="Close the camera view"><I d="M6 6l12 12M18 6L6 18" /></button>
+            <button className="arv-x" onClick={() => ar.current?.stop()} aria-label="Close the camera view"><I d={ICONS.x} /></button>
           </div>
           <div className="arv-low" role="status">
-            {said && <div className="arv-say">{said}</div>}
+            {(said || word) && <div className="arv-say">{said || word}</div>}
             {info.step === 'corner1' || info.step === 'corner2' ? <>
               <Guide info={info} pair={pair} />
               <button className="arv-main" onClick={mark} disabled={!info.floor}>Mark corner {info.step === 'corner1' ? 1 : 2}</button>
@@ -149,14 +164,44 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
             </> : <>
               {info.turned ? <><p>By the compass, the panels face the wrong way here.</p><div className="arv-row"><button className="on" onClick={() => ar.current?.turnRound()}>Turn them round</button><button onClick={() => ar.current?.keepSide()}>It is right</button></div></>
                 : <p>Walk around it. One finger moves the design, two fingers turn it.</p>}
-              <div className="arv-row"><button onClick={() => { ar.current?.again(); setSaid(''); }}>Mark again</button><button onClick={() => { setOutline(!outline); ar.current?.showOutline(!outline); }}>{outline ? 'Hide outline' : 'Show outline'}</button><button onClick={() => setBare(true)}>Hide buttons</button></div>
+              <div className="arv-row arv-film"><button onClick={() => record('video')}><I d={ICONS.video} />Video</button><button onClick={() => record('pano')}><I d={ICONS.pano} />Panorama</button></div>
+              <div className="arv-row"><button onClick={() => { ar.current?.again(); setSaid(''); setWord(''); }}>Mark again</button><button onClick={() => { setOutline(!outline); ar.current?.showOutline(!outline); }}>{outline ? 'Hide outline' : 'Show outline'}</button><button onClick={() => setBare(true)}>Hide buttons</button></div>
             </>}
           </div>
         </>}
-        {live && bare && <div className="arv-back">Tap the screen to bring the buttons back</div>}
+        {live && bare && !info?.take && !just && <div className="arv-back">Tap the screen to bring the buttons back</div>}
       </div>
     </div>
   );
+}
+
+// While a video or a panorama is made: only what is needed for it. None of this is in the picture.
+function Recording({ info, ar }: { info: ArInfo; ar: ArScene | null }) {
+  const pano = useCallback((c: HTMLCanvasElement | null) => ar?.showPano(c), [ar]), two = (n: number) => String(n).padStart(2, '0');
+  if (info.take === 'video') return <>
+    <div className="arv-top"><div className="arv-chip arv-rec" role="timer"><i />{info.hint === 'starting' ? 'Starting…' : `${two(Math.floor(info.count / 60))}:${two(info.count % 60)}`}</div></div>
+    <div className="arv-stop"><span className="arv-chip">The panels are fixed. Walk around them.</span><button onClick={() => ar?.finish()} aria-label="Stop the video"><i /></button></div>
+  </>;
+  return <>
+    <div className="arv-top"><div className="arv-chip arv-rec"><i />{info.count}°</div><button className="arv-x" onClick={() => ar?.cancel()} aria-label="Cancel the panorama"><I d={ICONS.x} /></button></div>
+    <div className="arv-low" role="status">
+      <canvas className="arv-pano" ref={pano} width={640} height={265} />
+      {info.hint ? <div className="arv-say">{info.hint === 'slower' ? 'Slower, or the picture gets blurred.' : 'Do not walk. Turn on the spot.'}</div> : <p>Stay where you are and turn slowly to one side. It ends by itself after a full turn.</p>}
+      <button className="arv-main" onClick={() => ar?.finish()} disabled={info.count < 25}>Done</button>
+    </div>
+  </>;
+}
+
+// A finished video or panorama, with the ways to keep it.
+function Shot({ take, name, onForget }: { take: Take; name: string; onForget: () => void }) {
+  const [state, setState] = useState(''), can = useMemo(() => { try { return !!navigator.canShare?.({ files: [take.file] }); } catch { return false; } }, [take]);
+  const save = () => { const a = document.createElement('a'); a.href = take.url; a.download = take.file.name; document.body.appendChild(a); a.click(); a.remove(); setState('Saved to the downloads of this phone.'); };
+  const share = () => { navigator.share({ files: [take.file], title: name }).then(() => setState(''), (e) => { if (e?.name !== 'AbortError') setState('Sharing did not work here. Save it, and share it from the gallery of the phone.'); }); };
+  return <div className="shot">
+    {take.kind === 'video' ? <video src={take.url} controls playsInline muted preload="auto" /> : <div className="shot-wide"><img src={take.url} alt="Panorama of the roof with the panels" /></div>}
+    <div className="shot-row"><button className="on" onClick={save}>Save</button>{can && <button onClick={share}>Share</button>}<button onClick={onForget}>Delete</button></div>
+    <p>{state || `${take.kind === 'video' ? `Video, ${take.secs} s` : 'Panorama. Slide it to see all of it'}, ${fmt(take.file.size / 1e6, 1)} MB`}</p>
+  </div>;
 }
 
 function Guide({ info, pair }: { info: ArInfo; pair: CornerPair }) {

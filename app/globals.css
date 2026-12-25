@@ -595,6 +595,17 @@ label.small { display: block; margin-bottom: .25rem; }
 .arv-main:disabled { opacity: .4; }
 .arv-row { display: flex; gap: .5rem; } .arv-row button { flex: 1; min-height: 3rem; border: 0; border-radius: 12px; background: rgba(255, 255, 255, .16); color: #fff; font: inherit; font-size: .9375rem; font-weight: 600; padding: 0 .5rem; }
 .arv-row button.on { background: var(--sun); } .arv-row button:disabled { opacity: .4; }
+.arv-film button { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 3.25rem; background: #fff; color: #1c1c1e; font-size: 1rem; } .arv-film svg { width: 1.5rem; height: 1.5rem; }
+.arv-rec { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; font-variant-numeric: tabular-nums; } .arv-rec i { width: .75rem; height: .75rem; border-radius: 50%; background: #ff3b30; animation: arv-on 1.2s infinite; }
+@keyframes arv-on { 50% { opacity: .25; } }
+.arv-stop { display: grid; justify-items: center; gap: .875rem; padding: 0 1rem calc(1.5rem + env(safe-area-inset-bottom)); } .arv-stop span { font-size: .875rem; animation: arv-gone .4s 4s forwards; }
+.arv-stop button { width: 4.75rem; height: 4.75rem; border-radius: 50%; border: 4px solid #fff; background: rgba(20, 20, 22, .35); display: grid; place-items: center; } .arv-stop i { width: 1.875rem; height: 1.875rem; border-radius: 7px; background: #ff3b30; }
+.arv-pano { width: 100%; height: auto; max-height: 26dvh; object-fit: contain; background: #000; border-radius: 10px; display: block; }
+.arv-shot { position: absolute; inset: 0; background: #141416; display: flex; flex-direction: column; gap: .75rem; padding: calc(.75rem + env(safe-area-inset-top)) 1rem calc(1rem + env(safe-area-inset-bottom)); touch-action: auto; } .arv-shot > .arv-main { flex: none; }
+.arv-shot .shot { flex: 1; min-height: 0; display: flex; flex-direction: column; } .arv-shot .shot video, .arv-shot .shot-wide { flex: 1; min-height: 0; max-height: none; } .arv-shot .shot-wide img { height: 100%; } .arv-shot .shot p { color: #d1d1d6; }
+.arp-takes h2 { font-size: 1.125rem; margin: 1.25rem 0 .125rem; } .arp-takes .shot { margin-top: .75rem; }
+.shot video { display: block; width: 100%; max-height: 60dvh; background: #000; border-radius: 14px; } .shot-wide { overflow-x: auto; border-radius: 14px; background: #000; } .shot-wide img { display: block; height: 15rem; width: auto; max-width: none; }
+.shot-row { display: flex; gap: .5rem; margin-top: .625rem; } .shot-row button { flex: 1; min-height: 3rem; border: 0; border-radius: 12px; background: rgba(120, 120, 128, .24); color: inherit; font: inherit; font-weight: 600; } .shot-row button.on { background: var(--sun); color: #fff; } .shot p { margin: .5rem 0 0; font-size: .875rem; color: var(--muted); }
 .arv-back { margin: auto auto 2rem; background: rgba(20, 20, 22, .86); border-radius: 980px; padding: .5rem 1rem; font-size: .875rem; animation: arv-gone .4s 2.4s forwards; }
 @keyframes arv-gone { to { opacity: 0; } }
 @media (orientation: landscape) and (max-height: 500px) { .arv-low { align-self: flex-end; width: 24rem; max-width: 55vw; border-radius: 20px 0 0 0; } .arv-plan { width: 6.5rem; } }

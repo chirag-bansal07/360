@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { angleGap, cameraHeading, FACE, marksSwapped, panelFace, place, sideFault, solvePose, turnTo, type ArModel, type CornerPair, type Pose } from './ar';
 import { partMatrix, type V3 } from './mount';
+import { ArCapture, IDLE, type FilmInfo, type Take } from './arCapture';
 
 export type ArStep = 'corner1' | 'corner2' | 'check' | 'placed';
 export type ArInfo = {
@@ -12,12 +13,17 @@ export type ArInfo = {
   fault: number; // check: how much the marked side differs from the drawn one
   level: number; // check: how much the two corners differ in height, beyond the design
   turned: boolean; // placed: the compass says the design faces the wrong way
-};
+  film: boolean; // the page gets the camera picture, so it can record
+} & FilmInfo;
 type Mark = { p: THREE.Vector3; anchor: XRAnchor | null; off: THREE.Vector3; eye: THREE.Vector3 }; // eye = where the phone was
-const START: ArInfo = { step: 'corner1', floor: false, far: 0, side: 0, fault: 0, level: 0, turned: false };
+const START: ArInfo = { step: 'corner1', floor: false, far: 0, side: 0, fault: 0, level: 0, turned: false, film: false, ...IDLE };
 const v3 = (p: V3) => new THREE.Vector3(...p), arr = (p: THREE.Vector3): V3 => [p.x, p.y, p.z];
 
 export const arOnThisPhone = async (): Promise<boolean> => { try { return !!(await navigator.xr?.isSessionSupported('immersive-ar')); } catch { return false; } };
+
+// Some phones lost the camera view when a page asked for the camera picture. Where that happened, it is not asked for again in this tab.
+const NO_FILM = 'sc:ar:nofilm';
+const mayFilm = () => { try { return !sessionStorage.getItem(NO_FILM); } catch { return true; } };
 
 export class ArScene {
   info: ArInfo = { ...START };
@@ -29,10 +35,17 @@ export class ArScene {
   private marks: Mark[] = []; private want: ((e: string) => void) | null = null;
   private turnBy = 0; private moved = new THREE.Vector3(); private half = false; // set by hand; half = turned round
   private free: { pose: Pose; anchor: XRAnchor | null; base: THREE.Vector3 | null } | null = null; // placed without corners; base = where its anchor was first
+  private film: ArCapture; private lines = true; // lines = the outline of the roof is wanted
   private compass: number | null = null; private bin: { dispose(): void }[] = [];
 
-  constructor(private root: HTMLElement, private model: ArModel, public pair: CornerPair, sun: V3 | null, private onInfo: (i: ArInfo) => void, private onEnd: () => void) {
+  constructor(private root: HTMLElement, private model: ArModel, public pair: CornerPair, sun: V3 | null, private onInfo: (i: ArInfo) => void, private onEnd: () => void, onTake: (t: Take | string) => void) {
     const r = this.r = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    this.film = new ArCapture(r, this.scene, onTake);
+    r.domElement.addEventListener('webglcontextlost', () => {
+      if (!this.session) return;
+      if (this.session.enabledFeatures?.includes('camera-access') && document.visibilityState === 'visible') { try { sessionStorage.setItem(NO_FILM, '1'); } catch { /* storage off */ } onTake('The camera view stopped. Open it again. Video and Panorama are off for now: use the screen recorder of the phone.'); }
+      this.film.cancel(); this.stop();
+    });
     r.xr.enabled = true; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
     this.sky(); this.build(sun);
     const paint = (color: string, opacity = 1) => this.keep(new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthTest: false }));
@@ -99,7 +112,7 @@ export class ArScene {
 
   // Must be called from a tap: the browser asks for the camera.
   async start() {
-    const s = await navigator.xr!.requestSession('immersive-ar', { requiredFeatures: ['hit-test', 'dom-overlay'], optionalFeatures: ['anchors'], domOverlay: { root: this.root } } as XRSessionInit);
+    const s = await navigator.xr!.requestSession('immersive-ar', { requiredFeatures: ['hit-test', 'dom-overlay'], optionalFeatures: ['anchors', ...(mayFilm() ? ['camera-access'] : [])], domOverlay: { root: this.root } } as XRSessionInit);
     this.session = s;
     s.addEventListener('end', this.ended);
     window.addEventListener('deviceorientationabsolute' as any, this.needle);
@@ -111,9 +124,9 @@ export class ArScene {
     } catch (e) { s.end().catch(() => {}); throw e; }
   }
   private needle = (e: DeviceOrientationEvent) => { this.compass = e.alpha == null || e.beta == null || e.gamma == null ? null : cameraHeading(e.alpha, e.beta, e.gamma); };
-  private ended = () => { this.session = null; this.r.setAnimationLoop(null); window.removeEventListener('deviceorientationabsolute' as any, this.needle); this.want?.('ended'); this.want = null; this.onEnd(); };
+  private ended = () => { this.session = null; if (this.info.take) this.film.finish(); this.r.setAnimationLoop(null); window.removeEventListener('deviceorientationabsolute' as any, this.needle); this.want?.('ended'); this.want = null; this.onEnd(); };
   stop() { this.session?.end().catch(() => {}); }
-  dispose() { this.stop(); this.r.setAnimationLoop(null); window.removeEventListener('deviceorientationabsolute' as any, this.needle); this.bin.forEach((x) => x.dispose()); this.r.dispose(); }
+  dispose() { this.stop(); this.r.setAnimationLoop(null); window.removeEventListener('deviceorientationabsolute' as any, this.needle); this.film.dispose(); this.bin.forEach((x) => x.dispose()); this.r.dispose(); }
 
   private tell(p: Partial<ArInfo>) {
     const n = { ...this.info, ...p };
@@ -134,7 +147,7 @@ export class ArScene {
     this.marks.forEach((m) => m.anchor?.delete()); this.free?.anchor?.delete();
     this.marks = []; this.free = null; this.turnBy = 0; this.moved.set(0, 0, 0); this.half = false; if (pair) this.pair = pair;
     this.home.visible = this.pin.visible = this.tape.visible = false;
-    this.tell({ ...START, floor: this.info.floor, far: this.info.far });
+    this.tell({ ...START, floor: this.info.floor, far: this.info.far, film: this.info.film });
   }
   accept() { this.settle(); }
   turnRound() { this.half = !this.half; this.tell({ turned: false }); }
@@ -148,13 +161,19 @@ export class ArScene {
     this.tell({ step: 'placed' });
     return '';
   }
-  showOutline(on: boolean) { this.frame.visible = on; }
+  showOutline(on: boolean) { this.lines = on; }
+  // Recording. The design is locked meanwhile: a finger on the screen does not move it, and it stays on its marks.
+  record(kind: 'video' | 'pano'): string { const why = this.film.start(kind); if (!why) this.tell(this.film.info); return why; }
+  finish() { this.film.finish(); this.tell(this.film.info); }
+  cancel() { this.film.cancel(); this.tell(this.film.info); }
+  showPano(to: HTMLCanvasElement | null) { this.film.preview = to; }
   // A finger moved on the screen from one point to another (0..1 across and down): the design follows it over the roof.
   drag(ax: number, ay: number, bx: number, by: number) {
+    if (this.info.take) return;
     const a = this.onRoof(ax, ay), b = this.onRoof(bx, by);
     if (a && b && a.distanceTo(b) < 3) { this.moved.x += b.x - a.x; this.moved.z += b.z - a.z; }
   }
-  twist(by: number) { this.turnBy += by; }
+  twist(by: number) { if (!this.info.take) this.turnBy += by; }
 
   private eye() { const c = this.r.xr.getCamera(); return (c.cameras[0] ?? c) as THREE.PerspectiveCamera; }
   private onRoof(x: number, y: number): THREE.Vector3 | null {
@@ -185,7 +204,11 @@ export class ArScene {
     this.aimAt = this.seen.length ? this.seen.reduce((s, q) => s.add(q.p), new THREE.Vector3()).multiplyScalar(1 / this.seen.length) : null; // the mean of a third of a second: a steady hand counts
     if (this.want) this.take(hit, pose);
     this.follow(frame, space);
+    this.frame.visible = this.lines && !this.info.take; // the outline is for lining up, not for the film
     this.r.render(this.scene, this.camera);
+    const lens = (frame.getViewerPose(space)?.views[0] as any)?.camera, tex = lens ? this.r.xr.getCameraTexture(lens) : null; // lasts for this moment only
+    if (tex && !this.info.film) this.film.warm();
+    this.tell({ film: this.info.film || !!tex, ...(tex ? this.film.frame(time, this.eye(), tex) : {}) });
   };
 
   private take(hit?: XRHitTestResult, pose?: XRPose) {
