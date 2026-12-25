@@ -124,6 +124,15 @@ function labelTexture(text: string) {
   return x;
 }
 
+const shape = (pts: Pt[]) => new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+// An outline of the plan as a thin surface facing up, y = its height at each place.
+function flatShape(pts: Pt[], y: (x: number, z: number) => number) {
+  const geo = new THREE.ShapeGeometry(shape(pts)).rotateX(-Math.PI / 2), pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setY(i, y(pos.getX(i), pos.getZ(i)));
+  geo.computeVertexNormals();
+  return geo;
+}
+
 function ramp(stops: [number, number, number, number][], v: number, out: THREE.Color) {
   v = Math.max(0, Math.min(1, v));
   for (let i = 1; i < stops.length; i++) {
@@ -185,6 +194,7 @@ export class Engine {
   private lastH = 0; // height of the canvas the plan was last sized for
   private dirty = true;
   private shadowDirty = true;
+  private roofShade: { mat: THREE.ShadowMaterial; up: [number, number, number] }[] = []; // the layer on every roof that shows the shadows falling on it; up = at right angles to that roof
   private raf = 0;
   private moveRaf = 0;
   private pendingMove: PointerEvent | null = null;
@@ -213,7 +223,7 @@ export class Engine {
   private drawGroup = new THREE.Group();
 
   constructor(private el: HTMLElement, private opts: { lat: number; lng: number; interactive: boolean; plain?: boolean; share?: string; picture?: 'auto' | 'solar' | 'tiles'; ground?: { span: number; x: number; z: number } }, private events: EngineEvents = {}) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' }); // stencil: see layGround()
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.coarse ? 2 : 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false; // shadows are redrawn only when the layout or the sun changes, not on every camera move
@@ -228,11 +238,9 @@ export class Engine {
     this.scene.add(base);
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshLambertMaterial({ color: '#b9c2c9' }));
     this.ground.rotation.x = -Math.PI / 2;
-    this.ground.receiveShadow = true;
     this.scene.add(this.ground, this.ambient, this.sunLight, this.sunLight.target, this.content, this.drawGroup);
     this.sunLight.shadow.mapSize.setScalar(this.coarse ? 2048 : 4096);
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.04;
+    this.sunLight.shadow.bias = -0.00001; // 2 cm; the rest is set in applySun()
 
     this.ortho.up.set(0, 0, -1);
     this.camera = this.ortho;
@@ -284,6 +292,19 @@ export class Engine {
     }
   }
 
+  // ---------- roofs and shadows ----------
+  // A roof is drawn see-through, so that the map below can be read, but to the sun it is solid: what stands on it throws
+  // its shadow on the roof, and through the roof no other shadow is seen. So the ground picture is drawn in two parts,
+  // with shadows where it is seen directly and without them where it is seen through a roof. The roofs are marked
+  // beforehand in the stencil buffer: 1 = a roof covers this pixel. See "sheds" in rebuild().
+  private layGround(mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshLambertMaterial>) {
+    const open = mesh.material, covered = open.clone(); // shares the picture
+    open.stencilWrite = covered.stencilWrite = true; open.stencilRef = covered.stencilRef = 1;
+    open.stencilFunc = THREE.NotEqualStencilFunc; covered.stencilFunc = THREE.EqualStencilFunc;
+    mesh.receiveShadow = true;
+    mesh.add(new THREE.Mesh(mesh.geometry, covered));
+  }
+
   // ---------- imagery ----------
   private async loadImagery() {
     const { lat, lng } = this.opts;
@@ -292,6 +313,7 @@ export class Engine {
       this.ground.geometry.dispose();
       this.ground.geometry = new THREE.PlaneGeometry(1200, 1200);
       (this.ground.material as THREE.MeshLambertMaterial).color.set('#cdd4da');
+      this.layGround(this.ground as any);
       const grid = new THREE.GridHelper(1200, 240, '#8f9aa5', '#b4bdc6');
       grid.position.y = 0.02;
       this.scene.add(grid);
@@ -341,6 +363,7 @@ export class Engine {
     this.ground.position.set((n * 128 - (t.x - x0) * 256) * mpp, 0, (n * 128 - (t.y - y0) * 256) * mpp);
     (this.ground.material as THREE.MeshLambertMaterial).dispose();
     this.ground.material = new THREE.MeshLambertMaterial({ map: tex });
+    this.layGround(this.ground as any);
     const jobs: Promise<void>[] = [];
     // The ground picture is large. It is sent to the graphics card at most three times a second while tiles arrive,
     // not once for every tile, so the screen stays smooth during loading.
@@ -364,7 +387,7 @@ export class Engine {
           const t = new THREE.Texture(img);
           t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = this.renderer.capabilities.getMaxAnisotropy(); t.needsUpdate = true;
           const pic = new THREE.Mesh(new THREE.PlaneGeometry(o.sizeE, o.sizeN), new THREE.MeshLambertMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-          pic.rotation.x = -Math.PI / 2; pic.receiveShadow = true;
+          pic.rotation.x = -Math.PI / 2; this.layGround(pic);
           const holder = new THREE.Group();
           holder.add(pic); holder.position.set(o.dx, 0.004, o.dz); holder.rotation.y = (-o.rot * Math.PI) / 180;
           this.scene.add(holder);
@@ -418,7 +441,7 @@ export class Engine {
       if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m: any) => m.dispose());
     });
     this.content.clear();
-    this.pickables = []; this.outlines = []; this.ghosts = []; this.handles = []; this.movers = []; this.labels = [];
+    this.pickables = []; this.outlines = []; this.ghosts = []; this.handles = []; this.movers = []; this.labels = []; this.roofShade = [];
   }
 
   private rebuild() {
@@ -511,7 +534,6 @@ export class Engine {
     }
 
     // sheds: a see-through building under the panels, drawn from the outline the user clicked
-    const shape = (pts: Pt[]) => new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
     type Y = (x: number, z: number) => number;
     const loop = (pts: Pt[], y: Y, color: string) => {
       const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, y(x, z), z))),
@@ -551,13 +573,13 @@ export class Engine {
         pos.needsUpdate = true;
         geo.computeVertexNormals();
       }
-      const roofY: Y = (x, z) => Math.max(shedRoofY(sh, x, z), 0.05) + 0.05;
-      // the roof (and floor) stays see-through so the satellite picture shows in the plan; the walls are solid
+      const top: Y = (x, z) => Math.max(shedRoofY(sh, x, z), 0.05), roofY: Y = (x, z) => top(x, z) + 0.05;
+      // the walls are solid; the roof is drawn apart from them, below
       const mesh = new THREE.Mesh(geo, [
-        new THREE.MeshLambertMaterial({ color: '#dfe6ee', transparent: true, opacity: 0.42, depthWrite: false }),
+        new THREE.MeshBasicMaterial({ visible: false }), // still found by a click
         new THREE.MeshLambertMaterial({ color: '#c5ced7' }), // outer faces only: seen through the roof, the inside of the far walls would make the shed look like an open box
       ]);
-      mesh.castShadow = true;
+      mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData.sel = { kind: 'shed', id: sh.id };
       mesh.userData.locked = true;
       const line = loop(sh.points, roofY, '#ffffff');
@@ -566,8 +588,18 @@ export class Engine {
       const corners = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(sh.points.flatMap(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, roofY(x, z) - 0.05, z)])),
         new THREE.LineBasicMaterial({ color: '#86909b' }));
-      line.userData.ref = corners.userData.ref = mesh.userData.sel;
-      this.content.add(mesh, line, corners); this.pickables.push(mesh);
+      // The roof stays see-through so the satellite picture shows in the plan. Three layers: "cover" draws nothing and marks
+      // the roof for the ground picture, "roof" is the tint, "shade" the shadows that fall on it. The highest roof comes
+      // first and marks its place with a 2, so a lower roof seen through it shows no shadows there.
+      const flat = flatShape(sh.points, top), [px, pz] = polyCentre(sh.points);
+      const cover = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp }));
+      const roof = new THREE.Mesh(flat, new THREE.MeshLambertMaterial({ color: '#dfe6ee', transparent: true, opacity: 0.42, depthWrite: false }));
+      const shade = new THREE.Mesh(flat, new THREE.ShadowMaterial({ depthWrite: false, stencilWrite: true, stencilRef: 2, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
+      cover.renderOrder = -1; shade.renderOrder = 1 / (2 + top(px, pz)); // before the ground picture; after the tints, the highest first
+      shade.receiveShadow = true;
+      this.roofShade.push({ mat: shade.material, up: shedNormal(sh) });
+      for (const o of [line, corners, cover, roof, shade]) o.userData.ref = mesh.userData.sel; // all of it moves when the shed is dragged
+      this.content.add(cover, mesh, roof, shade, line, corners); this.pickables.push(mesh);
       addMover('shed', sh.id, sh.points, roofY);
       addHandles('shed', sh.id, sh.points, roofY);
       if (this.opts.interactive && d.sheds.length > 1) { // names, so the sheds can be told apart
@@ -584,10 +616,7 @@ export class Engine {
       const [cx, cz] = polyCentre(k.points);
       const under = (d.sheds || []).filter((sh) => pointInPoly(cx, cz, sh.points));
       const ky: Y = (x, z) => under.reduce((h, sh) => Math.max(h, shedRoofY(sh, x, z)), 0) + 0.14; // lies on the roof it is drawn over
-      const geo = new THREE.ShapeGeometry(shape(k.points));
-      geo.rotateX(-Math.PI / 2);
-      { const pos = geo.attributes.position; for (let i = 0; i < pos.count; i++) pos.setY(i, ky(pos.getX(i), pos.getZ(i))); pos.needsUpdate = true; }
-      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#e5484d', transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }));
+      const mesh = new THREE.Mesh(flatShape(k.points, ky), new THREE.MeshBasicMaterial({ color: '#e5484d', transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }));
       mesh.renderOrder = 3;
       mesh.userData.sel = { kind: 'keepout', id: k.id };
       mesh.userData.locked = true;
@@ -705,6 +734,13 @@ export class Engine {
     const cam = this.sunLight.shadow.camera;
     cam.left = -R; cam.right = R; cam.top = R; cam.bottom = -R; cam.near = 10; cam.far = 2000;
     cam.updateProjectionMatrix();
+    // A shadow starts this far above a surface: one and a half dots of the shadow picture, the least that keeps the panels free of stripes.
+    this.sunLight.shadow.normalBias = Math.max(0.02, (1.5 * 2 * R) / this.sunLight.shadow.mapSize.x);
+    // A roof in shadow gets as dark as the open ground does: only the light of the sky is left (0.42), without that of the sun.
+    for (const { mat, up } of this.roofShade) {
+      const sun = (0.62 / Math.max(dir[1], 0.3)) * Math.max(0, up[0] * dir[0] + up[1] * dir[1] + up[2] * dir[2]);
+      mat.opacity = 1 - (0.42 / (0.42 + sun)) ** (1 / 2.2);
+    }
   }
 
   // ---------- cameras ----------
