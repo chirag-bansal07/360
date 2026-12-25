@@ -46,7 +46,7 @@ Passwords are stored as a one-way hash and cannot be read back; use `reset` when
 
 The hosted app runs on Vercel in Singapore (`vercel.json`) next to its Neon Postgres database. The live site and the preview site each have their own database, in `SG_DATABASE_URL`; a preview without one stops, so it can never touch live data.
 
-- `SG_DATABASE_URL` database in Singapore (`DATABASE_URL` is the older one in the USA, used by the live site until it has moved)
+- `SG_DATABASE_URL` database in Singapore (`DATABASE_URL` is the older one in the USA. The live site left it on 2026-12-25; it is only a backup of that day. Do not go back to a release before that date without copying the data back first)
 - `SESSION_SECRET` signs the login cookies
 - `DATA_KEY` 32 random bytes in base64; locks the Google key before it is stored. If it is lost, save the Google key again in Settings
 
