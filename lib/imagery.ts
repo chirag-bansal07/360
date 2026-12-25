@@ -2,7 +2,7 @@
 import fs from 'fs';
 import path from 'path';
 import { tileXY } from './mercator';
-import { googleSession, googleTileUrl } from './google';
+import { googleTile } from './google';
 import { solarInfo, type SolarPic } from './solar';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -43,10 +43,9 @@ async function pickTiles(lat: number, lng: number, key: string) {
   let warning = '';
   if (key) {
     try {
-      const session = await googleSession(key);
       for (let z = 20; z >= 17; z--) {
         const { x, y } = tileXY(lat, lng, z);
-        const r = await fetch(googleTileUrl(key, session, z, Math.floor(x), Math.floor(y)), { signal: AbortSignal.timeout(10000) });
+        const r = await googleTile(key, z, Math.floor(x), Math.floor(y), 10000);
         if (r.ok) return { zoom: z, provider: 'google', credit: 'Imagery © Google', warning: '' };
       }
       warning = 'Google has no satellite tiles here, so standard imagery is shown.';
@@ -77,7 +76,7 @@ export async function tileResponse(z: number, x: number, y: number, google: bool
     const key = await getKey();
     if (!key) return new Response('no key', { status: 404 });
     try {
-      const res = await fetch(googleTileUrl(key, await googleSession(key), z, x, y), { signal: AbortSignal.timeout(20000) });
+      const res = await googleTile(key, z, x, y, 20000);
       if (!res.ok) return new Response('tile not available', { status: 404 });
       // the browser keeps a tile for as long as Google allows (a day at the time of writing), so a design opened again loads its picture at once
       const age = Math.min(86400, Math.max(3600, Number(/max-age=(\d+)/.exec(res.headers.get('cache-control') || '')?.[1]) || 3600));

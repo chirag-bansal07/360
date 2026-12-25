@@ -6,8 +6,10 @@ let ready: Promise<void> | null = null;
 
 export function sql() {
   if (!client) {
-    const url = process.env.DATABASE_URL;
-    if (!url) throw new Error('DATABASE_URL is not set');
+    // SG_DATABASE_URL is the database in Singapore. DATABASE_URL is the older one in the USA: only the live site may still
+    // use it, until it has moved too. A preview without its own database stops here, so it can never touch the live data.
+    const url = process.env.SG_DATABASE_URL || (process.env.VERCEL_ENV === 'preview' ? '' : process.env.DATABASE_URL);
+    if (!url) throw new Error('SG_DATABASE_URL is not set');
     client = neon(url);
   }
   return client;
@@ -97,6 +99,12 @@ export async function setAppSetting(key: string, value: string): Promise<void> {
   await ensureSchema();
   if (value) await sql()`insert into app_settings (key, value) values (${key}, ${value}) on conflict (key) do update set value = excluded.value`;
   else await sql()`delete from app_settings where key = ${key}`;
+  appCache.delete(key);
+}
+
+// Puts a new value in place of exactly this old one. Does nothing when it was changed in between.
+export async function swapAppSetting(key: string, old: string, value: string): Promise<void> {
+  await sql()`update app_settings set value = ${value} where key = ${key} and value = ${old}`;
   appCache.delete(key);
 }
 

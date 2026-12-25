@@ -1,10 +1,13 @@
 // Google Map Tiles API (satellite). Used only when the user has saved their own API key in Settings.
+// The key travels in a header, never in the address: addresses end up in logs.
+const keyHeader = (key: string) => ({ 'X-Goog-Api-Key': key });
+
 let cached: { key: string; session: string; expires: number } | null = null;
 
 export async function googleSession(key: string): Promise<string> {
   if (cached && cached.key === key && cached.expires > Date.now() + 60000) return cached.session;
-  const res = await fetch(`https://tile.googleapis.com/v1/createSession?key=${encodeURIComponent(key)}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+  const res = await fetch('https://tile.googleapis.com/v1/createSession', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeader(key) },
     body: JSON.stringify({ mapType: 'satellite', language: 'en-US', region: 'IN' }), signal: AbortSignal.timeout(15000),
   });
   const j = (await res.json().catch(() => ({}))) as any;
@@ -13,5 +16,5 @@ export async function googleSession(key: string): Promise<string> {
   return j.session;
 }
 
-export const googleTileUrl = (key: string, session: string, z: number, x: number, y: number) =>
-  `https://tile.googleapis.com/v1/2dtiles/${z}/${x}/${y}?session=${session}&key=${encodeURIComponent(key)}`;
+export const googleTile = async (key: string, z: number, x: number, y: number, timeout: number) =>
+  fetch(`https://tile.googleapis.com/v1/2dtiles/${z}/${x}/${y}?session=${await googleSession(key)}`, { headers: keyHeader(key), signal: AbortSignal.timeout(timeout) });

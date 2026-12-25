@@ -1,22 +1,31 @@
 // Accounts for the hosted app: email + password, kept in the app's own database.
-import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'crypto';
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from 'crypto';
 import { promisify } from 'util';
 import { cookies } from 'next/headers';
 import { COOKIE, HOSTED, MAX_AGE, signSession, verifySession } from './session';
 import { allow, allowMany, ensureSchema, forgetLimit, forgetSession, mustChange, sessionVersion, sql } from './pg';
 import { InputError } from './validate';
 
-const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number, options: ScryptOptions) => Promise<Buffer>;
+
+// How much work one guess costs. s2 is one of the strengths OWASP recommends (32 MB of memory, three rounds). s1 is the older,
+// weaker form, still used for first passwords by scripts/account.mjs; it is replaced at the next sign-in.
+const STRENGTH: Record<string, ScryptOptions> = {
+  s1: { N: 16384, r: 8, p: 1 },
+  s2: { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 },
+};
+const NOW = 's2';
+export const oldHash = (stored: string) => !stored.startsWith(NOW + '$');
 
 export async function hashPassword(pw: string): Promise<string> {
   const salt = randomBytes(16);
-  return `s1$${salt.toString('base64url')}$${(await scrypt(pw, salt, 64)).toString('base64url')}`;
+  return `${NOW}$${salt.toString('base64url')}$${(await scrypt(pw, salt, 64, STRENGTH[NOW])).toString('base64url')}`;
 }
 export async function checkPassword(pw: string, stored: string): Promise<boolean> {
   const [v, salt, hash] = stored.split('$');
-  if (v !== 's1' || !salt || !hash) return false;
+  if (!Object.hasOwn(STRENGTH, v) || !salt || !hash) return false;
   const want = Buffer.from(hash, 'base64url');
-  const got = await scrypt(pw, Buffer.from(salt, 'base64url'), want.length);
+  const got = await scrypt(pw, Buffer.from(salt, 'base64url'), want.length, STRENGTH[v]);
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
@@ -113,7 +122,8 @@ export async function login(email: string, password: string, from: string): Prom
   const rows = (await q`select id, pass, sv from users where email = ${email}`) as any[];
   if (!may || !rows.length) { await hashPassword(password); return null; } // unknown or paused: same work, same answer
   const u = rows[0];
-  if (!(await checkPassword(password, u.pass))) return null;
+  if (!(await checkPassword(password, u.pass))) { if (oldHash(u.pass)) await hashPassword(password); return null; } // the older form is quicker to check: the answer must not show that
+  if (oldHash(u.pass)) await q`update users set pass = ${await hashPassword(password)} where id = ${u.id} and pass = ${u.pass}`; // stored in the stronger form from now on
   await q`update users set failed = 0, locked_until = null where id = ${u.id}`;
   await forgetLimit(here);
   return { id: u.id, version: u.sv };

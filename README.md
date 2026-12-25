@@ -42,6 +42,17 @@ There is no sign-up page. The owner makes every account from this folder; `.env.
 A random first password is printed, or set your own in the variable `FIRST_PASSWORD`. The user must replace it at the first sign-in.
 Passwords are stored as a one-way hash and cannot be read back; use `reset` when one is lost.
 
+## Hosting, data and keys
+
+The hosted app runs on Vercel in Singapore (`vercel.json`) next to its Neon Postgres database. The live site and the preview site each have their own database, in `SG_DATABASE_URL`; a preview without one stops, so it can never touch live data.
+
+- `SG_DATABASE_URL` database in Singapore (`DATABASE_URL` is the older one in the USA, used by the live site until it has moved)
+- `SESSION_SECRET` signs the login cookies
+- `DATA_KEY` 32 random bytes in base64; locks the Google key before it is stored. If it is lost, save the Google key again in Settings
+
+Keep all of them only in the settings of the Vercel project, never in this folder's code: the repository can be read by others.
+`npx tsx scripts/move-db.ts` copies one database to a new, empty one and compares both.
+
 ## Checks
 
     npm run typecheck

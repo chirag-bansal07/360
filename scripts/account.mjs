@@ -1,4 +1,4 @@
-// Makes accounts and resets passwords of the hosted app. Run it in the project folder; it uses DATABASE_URL (from .env.local).
+// Makes accounts and resets passwords of the hosted app. Run it in the project folder; it uses the database of the live site: SG_DATABASE_URL, or DATABASE_URL while that one is not set (from .env.local).
 //   node scripts/account.mjs list
 //   node scripts/account.mjs create <email or login ID> "<company name>"
 //   node scripts/account.mjs reset  <email or login ID>
@@ -7,13 +7,14 @@ import { randomBytes, randomInt, scryptSync } from 'crypto';
 import fs from 'fs';
 import { neon } from '@neondatabase/serverless';
 
-if (!process.env.DATABASE_URL && fs.existsSync('.env.local')) process.loadEnvFile('.env.local');
-if (!process.env.DATABASE_URL) { console.error('DATABASE_URL is not set.'); process.exit(1); }
-const sql = neon(process.env.DATABASE_URL);
+if (!process.env.SG_DATABASE_URL && !process.env.DATABASE_URL && fs.existsSync('.env.local')) process.loadEnvFile('.env.local');
+const url = process.env.SG_DATABASE_URL || process.env.DATABASE_URL;
+if (!url) { console.error('SG_DATABASE_URL is not set.'); process.exit(1); }
+const sql = neon(url);
 const [cmd, who = '', name = ''] = process.argv.slice(2);
 const login = who.trim().toLowerCase();
 const id = () => randomBytes(12).toString('hex');
-const hash = (pw) => { const salt = randomBytes(16); return `s1$${salt.toString('base64url')}$${scryptSync(pw, salt, 64).toString('base64url')}`; }; // same as lib/auth.ts
+const hash = (pw) => { const salt = randomBytes(16); return `s1$${salt.toString('base64url')}$${scryptSync(pw, salt, 64).toString('base64url')}`; }; // the "s1" form of lib/auth.ts: every version of the app can read it, and it is replaced by the stronger one when the user signs in
 const letters = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const given = process.env.FIRST_PASSWORD || '';
 const first = given || Array.from({ length: 12 }, () => letters[randomInt(letters.length)]).join('');

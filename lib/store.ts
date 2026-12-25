@@ -7,7 +7,8 @@ import type { Db, Design, Project } from './types';
 import { DEFAULT_SETTINGS } from './catalog';
 import { HOSTED } from './session';
 import { requireUserId } from './auth';
-import { ensureSchema, getAppSetting, setAppSetting, sql } from './pg';
+import { ensureSchema, getAppSetting, setAppSetting, sql, swapAppSetting } from './pg';
+import { canSeal, isSealed, seal, unseal } from './seal';
 import { InputError } from './validate';
 
 // SUNCRAFT_DATA points a test or demo run at its own folder, so it never touches the real projects
@@ -101,18 +102,31 @@ export async function updateDb(change: (db: Db) => Response | Promise<Response>)
   return fail('Other changes are being saved right now. Try again in a moment.', 503);
 }
 
-// Google Maps key for sharper imagery. Hosted: one key for the whole app, set by the admin. Local: in the settings file.
+// Google Maps key for sharper imagery. Hosted: one key for the whole app, set by the admin and locked before it is stored.
+// Local: in the settings file.
+const GKEY = 'googleMapsKey';
+async function hostedKey(): Promise<string> {
+  const kept = await getAppSetting(GKEY);
+  if (!kept) return '';
+  if (isSealed(kept)) {
+    const key = unseal(GKEY, kept);
+    if (key === null) console.error('The saved Google key cannot be opened with this DATA_KEY. Save the key again in Settings.');
+    return key || '';
+  }
+  if (canSeal()) await swapAppSetting(GKEY, kept, seal(GKEY, kept)); // saved before keys were locked: locked now
+  return kept;
+}
 export async function getGoogleKey(): Promise<string> {
-  if (HOSTED) { await requireUserId(); return getAppSetting('googleMapsKey'); }
+  if (HOSTED) { await requireUserId(); return hostedKey(); }
   return (await readDb()).settings.googleMapsKey || '';
 }
 // The same key without a sign-in check, for shared links. It is used on the server only and never sent to a page.
 export async function getGoogleKeyOpen(): Promise<string> {
-  if (HOSTED) return getAppSetting('googleMapsKey');
+  if (HOSTED) return hostedKey();
   return (await readDb()).settings.googleMapsKey || '';
 }
 export async function setGoogleKey(value: string): Promise<void> {
-  if (HOSTED) { await setAppSetting('googleMapsKey', value); return; }
+  if (HOSTED) { await setAppSetting(GKEY, value && seal(GKEY, value)); return; }
   await updateDb((db) => { db.settings.googleMapsKey = value; return json({}); });
 }
 
