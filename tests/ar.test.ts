@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BUILTIN_MODULES as mods, newBlock, newDesign } from '../lib/catalog';
-import { angleGap, arModel, arRoofs, AR_MAX_BOXES, cameraHeading, cornerPairs, marksSwapped, place, sideFault, solvePose, turnTo } from '../lib/ar';
+import { angleGap, arModel, arRoofs, AR_MAX_BOXES, cameraHeading, FIT_OK, fitMarks, marksSwapped, ordersThatFit, place, roofCorners, sideFault, turnTo, wrongMark } from '../lib/ar';
 import { readArTicket, signArTicket } from '../lib/session';
 import { rectPoints, refit } from '../lib/sheds';
 import { usdz } from '../lib/usdz';
@@ -26,34 +26,37 @@ test('the model stands on the roof surface, in the middle, with the panels facin
   for (const b of p) assert.ok(b.y[1] > 0.03 && b.y[2] > 0, 'the glass looks up and to the south');
 });
 
-test('corner 1 is on the left when looking out over the side', () => {
-  const edge: V3[] = [[-6, 0, -4.5], [6, 0, -4.5], [6, 0, 4.5], [-6, 0, 4.5]];
-  for (const pts of [edge, [...edge].reverse()]) {
-    const pairs = cornerPairs(pts);
-    assert.equal(pairs[0].length, 12); assert.equal(pairs[3].length, 9);
-    const north = pairs.find((p) => p.a[2] < 0 && p.b[2] < 0)!;
-    near(north.a, [-6, 0, -4.5]); assert.equal(north.from, 'north-west'); assert.equal(north.to, 'north-east');
-  }
+const names = (edge: V3[]) => roofCorners(edge).map((c) => c.name);
+test('the corners are numbered clockwise from the north-west, however the roof was drawn', () => {
+  const edge: V3[] = [[-6, 0, -4.5], [6, 0, -4.5], [6, 0, 4.5], [-6, 0, 4.5]], want = ['north-west', 'north-east', 'south-east', 'south-west'];
+  for (const pts of [edge, [...edge].reverse(), [edge[2], edge[3], edge[0], edge[1]]]) { assert.deepEqual(names(pts), want); near(roofCorners(pts)[0].at, [-6, 0, -4.5]); }
+  assert.deepEqual(names([[-15, 0, -3], [15, 0, -3], [15, 0, 3], [-15, 0, 3]]), want, 'a long roof has no two corners with one name');
+  assert.deepEqual(names([[0, 0, -5], [5, 0, 0], [0, 0, 5], [-5, 0, 0]]).sort(), ['east', 'north', 'south', 'west']);
+  assert.equal(roofCorners([[-6, 0, -4.5], [0, 0, -4.5], [6, 0, -4.5], [6, 0, 4.5], [-6, 0, 4.5]]).length, 4, 'a point on a straight side is no corner');
+  assert.equal(roofCorners([[-6, 0, -5], [6, 0, -5], [6, 0, 0], [0, 0, 0], [0, 0, 5], [-6, 0, 5]]).length, 6);
 });
 
-test('two marked corners bring the whole design to its place', () => {
-  const edge = arModel(house(), mods, 'r')!.edge;
+test('the marked corners bring the whole design to its place', () => {
+  const edge = arModel(house(), mods, 'r')!.edge, c = roofCorners(edge).map((q) => q.at);
   for (const yaw of [0, 0.7, -2.4, 3.1]) {
-    const real = { yaw, x: 3, y: -1.4, z: -8 }, [pair] = cornerPairs(edge), got = solvePose([pair.a, pair.b], [place(real, pair.a), place(real, pair.b)]);
-    for (const p of edge) near(place(got, p), place(real, p));
-    // the drawing 40 cm too long: the error is shared by both ends, and the direction stays right
-    const w = [place(real, pair.a), place(real, pair.b)], u = [0, 1, 2].map((k) => (w[1][k] - w[0][k]) / pair.length), off = solvePose([pair.a, pair.b], [w[0].map((v, k) => v + u[k] * 0.2) as V3, w[1].map((v, k) => v - u[k] * 0.2) as V3]);
-    near([angleGap(off.yaw, yaw)], [0], 1e-6); near(place(off, [0, 0, 0]), place(real, [0, 0, 0]));
+    const real = { yaw, x: 3, y: -1.4, z: -8 }, room = c.map((p) => place(real, p));
+    for (const n of [2, 3, 4]) { const f = fitMarks(c.slice(0, n), room.slice(0, n)); for (const p of edge) near(place(f.pose, p), place(real, p)); near([f.most], [0]); }
+    const hand = room.map((p, i): V3 => [p[0] + [0.1, -0.08, 0.05, -0.06][i], p[1], p[2] + [-0.07, 0.1, 0.06, -0.1][i]]), f = fitMarks(c, hand); // a hand that shakes 10 cm
+    for (const p of edge) near(place(f.pose, p), place(real, p), 0.1);
+    assert.ok(angleGap(f.pose.yaw, yaw) < 0.7 && f.most < 0.2);
+    const wrong = [...room]; wrong[2] = place(real, [3, 0, 4.5]); // corner 3 marked 3 m beside its place
+    assert.ok(fitMarks(c, wrong).most > FIT_OK); assert.equal(wrongMark(c, wrong), 2);
   }
   assert.equal(sideFault(12, 12.4), 0); assert.ok(sideFault(12, 9) < 0); assert.ok(angleGap(0.1, 0.1 + Math.PI) > 179);
 });
 
-test('corners marked the wrong way round are noticed from where the person stands', () => {
-  const [pair] = cornerPairs(arModel(house(), mods, 'r')!.edge);
-  for (const yaw of [0, 1.2, -2.8]) {
-    const real = { yaw, x: 1, y: 0, z: 2 }, a = place(real, pair.a), b = place(real, pair.b), me = place(real, [1, 1.5, 0]);
-    assert.equal(marksSwapped(a, b, me), false); assert.equal(marksSwapped(b, a, me), true);
-  }
+test('corners marked the other way round or from another start are recognised', () => {
+  const c = roofCorners(arModel(house(), mods, 'r')!.edge).map((q) => q.at), real = { yaw: 1.2, x: 1, y: 0, z: 2 }, went = (order: number[]) => ordersThatFit(c, order.map((k) => place(real, c[k]))).map((o) => o.order.join(''));
+  assert.deepEqual(went([0, 1, 2, 3]), ['0123', '2301'], 'a rectangle looks the same from its other end: the compass decides');
+  assert.deepEqual(went([0, 3, 2, 1]), ['0321', '2103']); assert.ok(went([1, 0, 3, 2]).includes('1032')); assert.deepEqual(went([0, 2, 1, 3]), []);
+  const sq: V3[] = [[-5, 0, -5], [5, 0, -5], [5, 0, 5], [-5, 0, 5]]; assert.equal(ordersThatFit(sq, sq).length, 4);
+  const [a, b] = [0, 1].map((k) => place(real, c[k])), me = place(real, [1, 1.5, 0]);
+  assert.equal(marksSwapped(a, b, me), false); assert.equal(marksSwapped(b, a, me), true);
 });
 
 test('the compass gives the direction of the camera and of the design', () => {

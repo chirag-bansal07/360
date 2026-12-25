@@ -1,22 +1,27 @@
-// The live camera view on Android (WebXR). It finds the roof surface, takes the corners the user marks, and keeps the design on
-// the roof in true size while the user walks around. Browser only. Axes of the room: y = up, metres, the start point is the origin.
+// The live camera view on Android (WebXR). It finds the roof surface and takes the corners 1, 2, 3 … that the user marks one by one.
+// Then the structure is put up there, then the panels, in true size, and they stay on the roof while the user walks around. Browser only. Axes of the room: y = up, metres, the start point is the origin.
 import * as THREE from 'three';
-import { angleGap, cameraHeading, FACE, marksSwapped, panelFace, place, sideFault, solvePose, turnTo, type ArModel, type CornerPair, type Pose } from './ar';
+import { angleGap, cameraHeading, FACE, FIT_OK, fitMarks, marksSwapped, ordersThatFit, panelFace, place, roofCorners, sideFault, turnTo, wrongMark, type ArModel, type Corner, type Pose } from './ar';
 import { partMatrix, type V3 } from './mount';
 import { ArCapture, IDLE, type FilmInfo, type Take } from './arCapture';
 
-export type ArStep = 'corner1' | 'corner2' | 'check' | 'placed';
+export type ArStep = 'corner' | 'check' | 'placed';
 export type ArInfo = {
   step: ArStep; floor: boolean; // floor = the camera sees a surface to aim at
   far: number; // metres from the phone to the aim point
-  side: number; // corner 2: metres marked so far
+  n: number; // the corner to mark now; check: the corner that looks wrong. Counted from 0
+  last: number; // the corner marked before it, -1 = none
+  done: number; // the marked corners, one bit each
+  side: number; // metres from the last marked corner to the aim point
   fault: number; // check: how much the marked side differs from the drawn one
   level: number; // check: how much the two corners differ in height, beyond the design
+  off: number; // how far the marks lie from the corners of the design; check: set when all are marked and they do not fit together
+  heading: number; // compass direction the phone looks in, in steps of 5 degrees, -1 = not known
   turned: boolean; // placed: the compass says the design faces the wrong way
   film: boolean; // the page gets the camera picture, so it can record
 } & FilmInfo;
-type Mark = { p: THREE.Vector3; anchor: XRAnchor | null; off: THREE.Vector3; eye: THREE.Vector3 }; // eye = where the phone was
-const START: ArInfo = { step: 'corner1', floor: false, far: 0, side: 0, fault: 0, level: 0, turned: false, film: false, ...IDLE };
+type Mark = { c: number; p: THREE.Vector3; anchor: XRAnchor | null; off: THREE.Vector3; eye: THREE.Vector3 }; // c = which corner; eye = where the phone was
+const START: ArInfo = { step: 'corner', floor: false, far: 0, n: 0, last: -1, done: 0, side: 0, fault: 0, level: 0, off: 0, heading: -1, turned: false, film: false, ...IDLE };
 const v3 = (p: V3) => new THREE.Vector3(...p), arr = (p: THREE.Vector3): V3 => [p.x, p.y, p.z];
 
 export const arOnThisPhone = async (): Promise<boolean> => { try { return !!(await navigator.xr?.isSessionSupported('immersive-ar')); } catch { return false; } };
@@ -29,7 +34,9 @@ export class ArScene {
   info: ArInfo = { ...START };
   private r: THREE.WebGLRenderer; private scene = new THREE.Scene(); private camera = new THREE.PerspectiveCamera();
   private home = new THREE.Group(); private frame = new THREE.Group(); private solid = new THREE.Group();
-  private aim: THREE.Group; private tape: THREE.Mesh; private pin: THREE.Mesh;
+  private aim: THREE.Group; private tapes: THREE.Mesh[]; private pins: THREE.Group[]; private ghost: THREE.Group; // ghost = where the design expects the next corner
+  readonly corners: Corner[]; private skipped = new Set<number>(); private order: number[] | null = null; // order = the corners as they were really marked, when that differs; found with the compass
+  private grow: { mesh: THREE.InstancedMesh; n: number; from: number; to: number }[] = []; private born = 0; // the parts that appear one after another, in seconds after all corners are marked
   private session: XRSession | null = null; private hits: XRHitTestSource | null = null;
   private seen: { t: number; p: THREE.Vector3 }[] = []; private aimAt: THREE.Vector3 | null = null;
   private marks: Mark[] = []; private want: ((e: string) => void) | null = null;
@@ -38,7 +45,7 @@ export class ArScene {
   private film: ArCapture; private lines = true; // lines = the outline of the roof is wanted
   private compass: number | null = null; private bin: { dispose(): void }[] = [];
 
-  constructor(private root: HTMLElement, private model: ArModel, public pair: CornerPair, sun: V3 | null, private onInfo: (i: ArInfo) => void, private onEnd: () => void, onTake: (t: Take | string) => void) {
+  constructor(private root: HTMLElement, private model: ArModel, sun: V3 | null, private onInfo: (i: ArInfo) => void, private onEnd: () => void, onTake: (t: Take | string) => void) {
     const r = this.r = new THREE.WebGLRenderer({ alpha: true, antialias: true });
     this.film = new ArCapture(r, this.scene, onTake);
     r.domElement.addEventListener('webglcontextlost', () => {
@@ -47,14 +54,25 @@ export class ArScene {
       this.film.cancel(); this.stop();
     });
     r.xr.enabled = true; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+    this.corners = roofCorners(model.edge);
     this.sky(); this.build(sun);
     const paint = (color: string, opacity = 1) => this.keep(new THREE.MeshBasicMaterial({ color, transparent: opacity < 1, opacity, depthTest: false }));
     this.aim = new THREE.Group();
     const ring = new THREE.Mesh(this.keep(new THREE.RingGeometry(0.11, 0.135, 40).rotateX(-Math.PI / 2)), paint('#ff8a00')), dot = new THREE.Mesh(this.keep(new THREE.CircleGeometry(0.018, 20).rotateX(-Math.PI / 2)), paint('#ffffff'));
     this.aim.add(ring, dot); this.aim.renderOrder = 10; ring.renderOrder = dot.renderOrder = 10;
-    this.tape = new THREE.Mesh(this.keep(new THREE.BoxGeometry(1, 1, 1)), paint('#ffffff', 0.9)); this.tape.renderOrder = 9;
-    this.pin = new THREE.Mesh(this.keep(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 24)), paint('#ff8a00')); this.pin.renderOrder = 9;
-    for (const o of [this.aim, this.tape, this.pin, this.home]) { o.visible = false; this.scene.add(o); }
+    const bar = this.keep(new THREE.BoxGeometry(1, 1, 1)), white = paint('#ffffff', 0.9), spot = this.keep(new THREE.CylinderGeometry(0.05, 0.05, 0.02, 24)), orange = paint('#ff8a00'), pale = paint('#ffffff', 0.6);
+    const pin = (i: number, m: THREE.Material, back: string, ink: string) => { const g = new THREE.Group(), foot = new THREE.Mesh(spot, m); foot.renderOrder = 9; g.add(foot, this.number(i + 1, back, ink)); return g; };
+    this.tapes = this.corners.map(() => { const t = new THREE.Mesh(bar, white); t.renderOrder = 8; return t; });
+    this.pins = this.corners.map((_, i) => pin(i, orange, '#ff8a00', '#ffffff'));
+    this.ghost = new THREE.Group(); this.corners.forEach((_, i) => this.ghost.add(pin(i, pale, 'rgba(255,255,255,.75)', '#1c1c1e')));
+    for (const o of [this.aim, ...this.tapes, ...this.pins, this.ghost, this.home]) { o.visible = false; this.scene.add(o); }
+  }
+  // The number of a corner on a round sign that always faces the user.
+  private number(n: number, back: string, ink: string) {
+    const c = document.createElement('canvas'), g = c.getContext('2d')!; c.width = c.height = 128;
+    g.fillStyle = back; g.beginPath(); g.arc(64, 64, 60, 0, 7); g.fill(); g.fillStyle = ink; g.font = '700 76px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), 64, 69);
+    const map = this.keep(new THREE.CanvasTexture(c)); map.colorSpace = THREE.SRGBColorSpace;
+    const s = new THREE.Sprite(this.keep(new THREE.SpriteMaterial({ map, depthTest: false }))); s.center.set(0.5, -0.15); s.renderOrder = 11; return s;
   }
   private keep<T extends { dispose(): void }>(x: T): T { this.bin.push(x); return x; }
 
@@ -76,17 +94,18 @@ export class ArScene {
     for (let i = 0; i < FACE.w * FACE.h; i++) { px[i * 4] = rgb[i * 3]; px[i * 4 + 1] = rgb[i * 3 + 1]; px[i * 4 + 2] = rgb[i * 3 + 2]; px[i * 4 + 3] = 255; }
     const map = this.keep(new THREE.DataTexture(px, FACE.w, FACE.h)); map.colorSpace = THREE.SRGBColorSpace; map.generateMipmaps = true; map.minFilter = THREE.LinearMipmapLinearFilter; map.magFilter = THREE.LinearFilter; map.anisotropy = 8; map.needsUpdate = true;
     const glass = this.keep(new THREE.MeshStandardMaterial({ map, metalness: 0, roughness: 0.14 })), rim = std('#aeb4ba', 0.7, 0.4), back = std('#c9cdd2', 0, 0.55);
-    const put = (list: ArModel['boxes'], g: THREE.BufferGeometry, q: THREE.Material | THREE.Material[]) => {
+    const put = (list: ArModel['boxes'], g: THREE.BufferGeometry, q: THREE.Material | THREE.Material[], from: number, to: number) => { // from, to = when they appear, from the lowest part to the highest
       if (!list.length) return;
       const mesh = new THREE.InstancedMesh(g, q, list.length);
       list.forEach((b, i) => mesh.setMatrixAt(i, mat.fromArray(partMatrix(b))));
-      mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; solid.add(mesh); this.bin.push(mesh);
+      mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; solid.add(mesh); this.bin.push(mesh); this.grow.push({ mesh, n: list.length, from, to });
     };
+    const steel = m.boxes.filter((b) => b.kind !== 'panel' && b.kind !== 'block').sort((a, b) => a.at[1] - b.at[1]);
     const turned = this.keep(box.clone()), uv = turned.attributes.uv; // a panel on its long side: the picture is turned with it
     for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), v = uv.getY(i); uv.setXY(i, 1 - v, u); }
     const faces = [rim, rim, glass, back, rim, rim];
-    put(m.boxes.filter((b) => b.kind === 'panel' && !b.turned), box, faces); put(m.boxes.filter((b) => b.kind === 'panel' && b.turned), turned, faces);
-    put(m.boxes.filter((b) => b.kind !== 'panel' && b.kind !== 'block'), box, std('#a4abb2', 0.65, 0.45)); put(m.boxes.filter((b) => b.kind === 'block'), box, std('#a8a296', 0, 0.95));
+    put(m.boxes.filter((b) => b.kind === 'panel' && !b.turned), box, faces, 2.8, 5); put(m.boxes.filter((b) => b.kind === 'panel' && b.turned), turned, faces, 2.8, 5);
+    put(steel, box, std('#a4abb2', 0.65, 0.45), 0.5, 2.5); put(m.boxes.filter((b) => b.kind === 'block'), box, std('#a8a296', 0, 0.95), 0, 0.5);
     // the light of the real sun at this hour; the shadow falls on the real roof
     const up = sun && sun[1] > 0.12 ? sun : ([0.25, 0.9, 0.35] as V3), far = m.radius + 6, light = new THREE.DirectionalLight('#fff4e2', sun && sun[1] > 0.12 ? 2.6 : 1.2);
     light.position.set(up[0] * 40, up[1] * 40, up[2] * 40); light.castShadow = true; light.shadow.mapSize.set(2048, 2048); light.shadow.bias = -0.002; light.shadow.normalBias = 0.045; light.shadow.radius = 2;
@@ -139,19 +158,46 @@ export class ArScene {
     if (!this.aimAt) return Promise.resolve('Point the camera at the roof floor first.');
     return new Promise((ok) => { this.want?.(''); this.want = ok; }); // taken in the next picture: an anchor can be made only there
   }
+  // Marks the last corner again, or at a check the one that looks wrong.
   back() {
-    const gone = this.marks.pop(); gone?.anchor?.delete();
-    if (this.info.step === 'placed' || this.info.step === 'check' || this.marks.length === 0) this.again(); else this.tell({ step: 'corner1' });
+    const i = this.info.step === 'check' ? this.marks.findIndex((m) => m.c === this.info.n) : this.marks.length - 1;
+    this.marks.splice(i, 1).forEach((m) => m.anchor?.delete()); this.next();
   }
-  again(pair?: CornerPair) {
+  // This corner cannot be reached. Two are the least that is needed.
+  skip() { if (this.canSkip()) { this.skipped.add(this.info.n); this.next(); } }
+  canSkip() { return this.corners.length - this.skipped.size > 2; }
+  // On to the next corner. After the last one the design is built.
+  private next() {
+    const has = (c: number) => this.marks.some((m) => m.c === c), n = this.corners.findIndex((_, c) => !has(c) && !this.skipped.has(c)), last = this.marks[this.marks.length - 1];
+    if (n >= 0) return this.tell({ step: 'corner', n, last: last?.c ?? -1, done: this.marks.reduce((b, m) => b | (1 << m.c), 0), side: 0, fault: 0, level: 0, off: 0 });
+    this.done();
+  }
+  private done() {
+    const model = this.marks.map((m) => this.corners[m.c].at), room = this.marks.map((m) => arr(m.p));
+    if (model.length > 2 && fitMarks(model, room).most > FIT_OK) {
+      const other = this.whole() ? ordersThatFit(this.corners.map((c) => c.at), this.byCorner())[0] : undefined; // went round the other way
+      if (other) this.order = other.order;
+      else return this.tell({ step: 'check', n: this.marks[wrongMark(model, room)].c, fault: 0, level: 0, off: Math.round(fitMarks(model, room).most * 10) / 10 });
+    }
+    this.settle();
+  }
+  private whole() { return this.marks.length === this.corners.length; }
+  private byCorner() { return [...this.marks].sort((a, b) => a.c - b.c).map((m) => arr(m.p)); }
+  again() {
     this.marks.forEach((m) => m.anchor?.delete()); this.free?.anchor?.delete();
-    this.marks = []; this.free = null; this.turnBy = 0; this.moved.set(0, 0, 0); this.half = false; if (pair) this.pair = pair;
-    this.home.visible = this.pin.visible = this.tape.visible = false;
+    this.marks = []; this.free = null; this.turnBy = 0; this.moved.set(0, 0, 0); this.half = false; this.skipped.clear(); this.order = null; this.born = 0;
+    this.home.visible = false;
     this.tell({ ...START, floor: this.info.floor, far: this.info.far, film: this.info.film });
   }
-  accept() { this.settle(); }
-  turnRound() { this.half = !this.half; this.tell({ turned: false }); }
+  accept() { if (this.info.off) this.settle(); else this.next(); }
+  turnRound() { const o = this.better(); if (o) this.order = o; else this.half = !this.half; this.tell({ turned: false }); }
   keepSide() { this.tell({ turned: false }); }
+  // The order of the corners that agrees with the compass, when another one than now fits the marks as well: a square looks the same from every side.
+  private better(): number[] | null {
+    const north = this.northYaw(); if (north == null || !this.whole() || this.corners.length < 3) return null;
+    const now = angleGap(this.fit().yaw, north), all = ordersThatFit(this.corners.map((c) => c.at), this.byCorner()).map((o) => ({ ...o, gap: angleGap(o.fit.pose.yaw, north) })).sort((a, b) => a.gap - b.gap);
+    return all[0] && all[0].gap < now - 60 ? all[0].order : null;
+  }
   // Puts the middle of the design at the aim point, without corners. The compass turns it to the right direction, or the user does.
   drop(): string {
     if (!this.aimAt) return 'Point the camera at the roof floor first.';
@@ -163,7 +209,11 @@ export class ArScene {
   }
   showOutline(on: boolean) { this.lines = on; }
   // Recording. The design is locked meanwhile: a finger on the screen does not move it, and it stays on its marks.
-  record(kind: 'video' | 'pano'): string { const why = this.film.start(kind); if (!why) this.tell(this.film.info); return why; }
+  record(kind: 'video' | 'pano'): string {
+    const why = this.film.start(kind); if (why) return why;
+    if (kind === 'pano') this.born = -1e6; // all parts at once: half a plant would stay half in the picture. A video may show how it goes up
+    this.tell(this.film.info); return '';
+  }
   finish() { this.film.finish(); this.tell(this.film.info); }
   cancel() { this.film.cancel(); this.tell(this.film.info); }
   showPano(to: HTMLCanvasElement | null) { this.film.preview = to; }
@@ -203,7 +253,7 @@ export class ArScene {
     this.seen = this.seen.filter((q) => time - q.t < 350);
     this.aimAt = this.seen.length ? this.seen.reduce((s, q) => s.add(q.p), new THREE.Vector3()).multiplyScalar(1 / this.seen.length) : null; // the mean of a third of a second: a steady hand counts
     if (this.want) this.take(hit, pose);
-    this.follow(frame, space);
+    this.follow(time, frame, space);
     this.frame.visible = this.lines && !this.info.take; // the outline is for lining up, not for the film
     this.r.render(this.scene, this.camera);
     const lens = (frame.getViewerPose(space)?.views[0] as any)?.camera, tex = lens ? this.r.xr.getCameraTexture(lens) : null; // lasts for this moment only
@@ -216,60 +266,63 @@ export class ArScene {
     if (this.free) { const f = this.free; if (hit) { this.want = null; pin((a) => { f.anchor = a; }); } return; }
     if (!this.aimAt) { this.want = null; return done('The camera lost the roof. Point it at the floor and hold still.'); }
     this.want = null;
-    const m: Mark = { p: this.aimAt.clone(), anchor: null, off: new THREE.Vector3(), eye: new THREE.Vector3().setFromMatrixPosition(this.eye().matrixWorld) };
-    if (this.marks.length && m.p.distanceTo(this.marks[0].p) < 0.8) return done('This is still corner 1. Walk to corner 2 first.');
+    const m: Mark = { c: this.info.n, p: this.aimAt.clone(), anchor: null, off: new THREE.Vector3(), eye: new THREE.Vector3().setFromMatrixPosition(this.eye().matrixWorld) };
+    const near = this.marks.find((q) => m.p.distanceTo(q.p) < 0.4), before = this.marks[this.marks.length - 1];
+    if (near) return done(`This is still corner ${near.c + 1}. Walk to corner ${m.c + 1} first.`);
     const spot = pose ? new THREE.Vector3(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z) : m.p;
     m.off.copy(m.p).sub(spot); pin((a) => { m.anchor = a; });
     this.marks.push(m);
-    if (this.marks.length === 1) this.tell({ step: 'corner2', side: 0 });
-    else {
-      const flat = Math.hypot(m.p.x - this.marks[0].p.x, m.p.z - this.marks[0].p.z), fault = sideFault(this.pair.length, flat), level = m.p.y - this.marks[0].p.y - (this.pair.b[1] - this.pair.a[1]);
-      if (fault || Math.abs(level) > 0.35) this.tell({ step: 'check', fault, level: Math.abs(level) > 0.35 ? level : 0 }); else this.settle();
-    }
+    const a = before && this.corners[before.c].at, b = this.corners[m.c].at;
+    const fault = a ? sideFault(Math.hypot(b[0] - a[0], b[2] - a[2]), Math.hypot(m.p.x - before.p.x, m.p.z - before.p.z)) : 0, level = a ? m.p.y - before.p.y - (b[1] - a[1]) : 0;
+    if (fault || Math.abs(level) > 0.35) this.tell({ step: 'check', n: m.c, last: before.c, fault, level: Math.abs(level) > 0.35 ? level : 0, off: 0 }); else this.next();
     done('');
   }
-  // The pose from corner 1 and corner 2 (or the aim, on the way there), whichever of the two was marked first.
-  private fit(one: THREE.Vector3, two: THREE.Vector3, eye: THREE.Vector3): { pose: Pose; first: V3 } {
-    const { a, b } = this.pair, pts = marksSwapped(arr(one), arr(two), arr(eye)) ? [b, a] : [a, b];
-    return { pose: solvePose(pts, [arr(one), arr(two)]), first: pts[0] };
+  // The place of the design by all marked corners.
+  private fit(): Pose & { most: number } {
+    if (this.order) { const f = fitMarks(this.order.map((c) => this.corners[c].at), this.byCorner()); return { ...f.pose, most: f.most }; }
+    const m = [...this.marks].sort((a, b) => a.c - b.c), model = m.map((q) => this.corners[q.c].at);
+    // only two, side by side: from where the person stood it is seen whether they were marked the other way round
+    if (m.length === 2 && m[1].c - m[0].c === 1 && marksSwapped(arr(m[0].p), arr(m[1].p), arr(m[0].eye.clone().add(m[1].eye).multiplyScalar(0.5)))) model.reverse();
+    const f = fitMarks(model, m.map((q) => arr(q.p))); return { ...f.pose, most: f.most };
   }
-  private standing() { return this.marks[0].eye.clone().add(this.marks[1].eye).multiplyScalar(0.5); }
   private settle() {
-    const yaw = this.fit(this.marks[0].p, this.marks[1].p, this.standing()).pose.yaw, north = this.northYaw();
-    this.tell({ step: 'placed', turned: north != null && angleGap(yaw, north) > 110 });
+    const f = this.fit(), north = this.northYaw();
+    this.tell({ step: 'placed', off: Math.round(f.most * 100) / 100, turned: north != null && (!!this.better() || angleGap(f.yaw, north) > 110) });
   }
 
   // Anchors move a little when the phone learns more about the place; the design moves with them, softly.
-  private follow(frame: XRFrame, space: XRReferenceSpace) {
+  private follow(time: number, frame: XRFrame, space: XRReferenceSpace) {
     const read = (a: XRAnchor | null) => { if (!a) return null; try { const t = frame.getPose(a.anchorSpace, space)?.transform.position; return t ? new THREE.Vector3(t.x, t.y, t.z) : null; } catch { return null; } };
     for (const m of this.marks) { const p = read(m.anchor); if (p) m.p.lerp(p.add(m.off), 0.15); }
     const { step } = this.info, eye = new THREE.Vector3().setFromMatrixPosition(this.eye().matrixWorld), aim = this.aimAt;
-    const marking = step === 'corner1' || step === 'corner2';
+    const marking = step === 'corner', { marks } = this, end = marks[marks.length - 1];
     this.aim.visible = marking && !!aim; if (aim) { this.aim.position.copy(aim); this.aim.scale.setScalar(Math.max(0.6, eye.distanceTo(aim) / 2.5)); }
-    const one = this.marks[0], end = this.marks[1]?.p ?? (step === 'corner2' ? aim : null);
-    this.pin.visible = !!one && step !== 'placed'; if (one) this.pin.position.copy(one.p);
-    this.tape.visible = !!one && !!end && step !== 'placed'; if (one && end) this.stretch(this.tape, one.p, end, 0.03);
+    const sign = (g: THREE.Object3D, p: THREE.Vector3) => { g.position.copy(p); g.children[1].scale.setScalar(Math.max(0.16, eye.distanceTo(p) * 0.09)); };
+    this.pins.forEach((g, c) => { const m = marks.find((q) => q.c === c); g.visible = !!m && step !== 'placed'; if (m) sign(g, m.p); });
+    const round = [...marks].sort((a, b) => a.c - b.c), free = this.tapes.length - 1; // lines along the marked corners, the last one from the newest corner to the aim point
+    this.tapes.forEach((t, i) => { const a = i < free ? round[i]?.p : end?.p, b = i < free ? round[i + 1]?.p : marking ? aim : null; t.visible = !!a && !!b && step !== 'placed'; if (a && b) this.stretch(t, a, b, 0.03); });
+    this.ghost.visible = marking && marks.length > 1;
+    if (this.ghost.visible) { const f = this.fit(); this.ghost.children.forEach((g, c) => { g.visible = c === this.info.n; if (g.visible) sign(g, new THREE.Vector3(...place(f, this.corners[c].at))); }); }
 
     let pose: Pose | null = null;
     if (step === 'placed' && this.free) {
       const p = read(this.free.anchor), f = this.free;
       if (p) f.base ||= p.clone();
       pose = p && f.base ? { ...f.pose, x: f.pose.x + p.x - f.base.x, y: f.pose.y + p.y - f.base.y, z: f.pose.z + p.z - f.base.z } : f.pose;
-    } else if (this.marks.length === 2) pose = this.fit(this.marks[0].p, this.marks[1].p, this.standing()).pose;
-    else if (step === 'corner2' && one && aim && Math.hypot(aim.x - one.p.x, aim.z - one.p.z) > 0.8) { // a preview: the outline swings around corner 1
-      const f = this.fit(one.p, aim, one.eye), a = place(f.pose, f.first);
-      pose = f.pose; pose = { ...pose, x: pose.x + one.p.x - a[0], y: pose.y + one.p.y - a[1], z: pose.z + one.p.z - a[2] };
+    } else if (step === 'placed') pose = this.fit();
+    if (pose && this.half) pose = { ...pose, yaw: pose.yaw + Math.PI };
+    if (step === 'placed') { // first the feet and the steel, from the ground up, then the panels
+      this.born ||= time; const t = (time - this.born) / 1000;
+      for (const g of this.grow) g.mesh.count = Math.ceil(g.n * Math.min(1, Math.max(0, (t - g.from) / (g.to - g.from))));
     }
-    if (pose && this.half && step === 'placed') pose = { ...pose, yaw: pose.yaw + Math.PI };
-    this.solid.visible = step === 'placed';
     if (!pose) this.home.visible = false;
     else {
-      const to = new THREE.Vector3(pose.x, pose.y, pose.z).add(this.moved), yaw = pose.yaw + (step === 'placed' ? this.turnBy : 0), jump = !this.home.visible || step !== 'placed';
+      const to = new THREE.Vector3(pose.x, pose.y, pose.z).add(this.moved), yaw = pose.yaw + this.turnBy, jump = !this.home.visible;
       this.home.visible = true;
       if (jump) { this.home.position.copy(to); this.home.rotation.y = yaw; }
       else { this.home.position.lerp(to, 0.35); const d = ((yaw - this.home.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI; this.home.rotation.y += Math.abs(d) > 1 ? d : d * 0.35; }
     }
-    const round = (n: number, k = 10) => Math.round(n * k) / k;
-    this.tell({ floor: !!aim, far: aim ? round(eye.distanceTo(aim), 2) : 0, ...(step === 'corner2' && one && aim ? { side: round(Math.hypot(aim.x - one.p.x, aim.z - one.p.z)) } : {}) });
+    const tenth = (n: number, k = 10) => Math.round(n * k) / k;
+    this.tell({ floor: !!aim, far: aim ? tenth(eye.distanceTo(aim), 2) : 0, ...(marking ? { heading: this.compass == null ? this.info.heading : (Math.round(this.compass / 5) * 5) % 360, side: end && aim ? tenth(Math.hypot(aim.x - end.p.x, aim.z - end.p.z)) : 0 } : {}) });
   }
 }

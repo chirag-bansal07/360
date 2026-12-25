@@ -2,7 +2,7 @@
 // Pure maths, no screen code. Model axes: x = east, y = up, z = south, in metres; the origin is the middle of the roof, on its surface.
 import type { Design, ModuleSpec, Pt, Shed } from './types';
 import { findModule } from './catalog';
-import { blockSlots, blockYaw, edgeLengths, PANEL_THICK, polyArea, shedRoofY } from './geometry';
+import { blockSlots, blockYaw, PANEL_THICK, shedRoofY } from './geometry';
 import { mountParts, type PartKind, type V3 } from './mount';
 
 export type ArBox = { kind: PartKind | 'panel'; turned?: boolean; at: V3; x: V3; y: V3; z: V3 }; // turned = the panel lies on its long side
@@ -42,21 +42,19 @@ export function arModel(d: Design, mods: ModuleSpec[], roofId: string): ArModel 
   return { roof: { id: shed.id, name: shed.name, flat: !((shed.tilt || 0) > 0) }, edge, boxes, panels, kwp, big, radius: Math.max(...edge.map((p) => Math.hypot(p[0], p[2]))) };
 }
 
-// ---------- the two corners the user marks ----------
-export type CornerPair = { a: V3; b: V3; from: string; to: string; length: number };
+// ---------- the corners the user marks ----------
+export type Corner = { at: V3; name: string }; // name = its compass direction seen from the middle of the roof
 const WAYS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'];
-const way = ([x, , z]: V3) => WAYS[Math.round(((Math.atan2(x, -z) * 180) / Math.PI + 360) / 45) % 8];
-// The sides of the roof, longest first. a is the end on the left hand of a person who stands on the roof and looks out over that side.
-export function cornerPairs(edge: V3[]): CornerPair[] {
-  const pts = edge.map((p) => [p[0], p[2]] as Pt), len = edgeLengths(pts);
+// The corners in the order in which they are marked: 1 is the most north-western one, then clockwise as on a map. Points on a straight side are no corners.
+export function roofCorners(edge: V3[]): Corner[] {
   let area = 0;
-  pts.forEach((p, i) => { const q = pts[(i + 1) % pts.length]; area += p[0] * q[1] - q[0] * p[1]; });
-  const all = edge.map((p, i): CornerPair => {
-    const q = edge[(i + 1) % edge.length], [a, b] = area > 0 ? [p, q] : [q, p];
-    return { a, b, from: way(a), to: way(b), length: len[i] };
-  }).sort((p, q) => q.length - p.length);
-  const long = all.filter((p) => p.length >= Math.max(1.5, all[0].length * 0.35));
-  return long.length ? long : all.slice(0, 1);
+  edge.forEach((p, i) => { const q = edge[(i + 1) % edge.length]; area += p[0] * q[2] - q[0] * p[2]; });
+  const round = area > 0 ? [...edge] : [...edge].reverse(), n = round.length, side = (i: number) => [0, 2].map((k) => round[(i + 1) % n][k] - round[i][k]);
+  const pts = round.filter((_, i) => { const a = side((i + n - 1) % n), b = side(i); return Math.abs(Math.atan2(a[0] * b[1] - a[1] * b[0], a[0] * b[0] + a[1] * b[1])) > 0.2; });
+  if (pts.length < 3) return [];
+  const w = Math.max(...pts.map((p) => Math.abs(p[0]))) || 1, h = Math.max(...pts.map((p) => Math.abs(p[2]))) || 1;
+  const first = pts.reduce((m, p, i) => (p[0] / w + p[2] / h < pts[m][0] / w + pts[m][2] / h - 1e-6 ? i : m), 0);
+  return pts.map((_, i) => pts[(first + i) % pts.length]).map((at) => ({ at, name: WAYS[Math.round(((Math.atan2(at[0] / w, -at[2] / h) * 180) / Math.PI + 360) / 45) % 8] }));
 }
 
 // ---------- laying the drawing over the roof ----------
@@ -75,6 +73,24 @@ export function solvePose(model: V3[], room: V3[]): Pose {
   });
   const yaw = Math.atan2(turn, dot), [x, y, z] = place({ yaw, x: 0, y: 0, z: 0 }, m as V3);
   return { yaw, x: w[0] - x, y: w[1] - y, z: w[2] - z };
+}
+const flat = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[2] - b[2]);
+export type Fit = { pose: Pose; off: number[]; most: number }; // off = how far each mark lies from its corner of the laid drawing, in metres
+export function fitMarks(model: V3[], room: V3[]): Fit {
+  const pose = solvePose(model, room), off = model.map((p, i) => flat(place(pose, p), room[i]));
+  return { pose, off, most: Math.max(...off) };
+}
+// Which mark is the wrong one: without it, the others fit best. One wrong mark pulls the whole drawing along, so the largest gap can be at another corner.
+export function wrongMark(model: V3[], room: V3[]): number {
+  const f = fitMarks(model, room), left = model.length < 4 ? f.off.map((v) => -v) : model.map((_, i) => fitMarks(model.filter((_, k) => k !== i), room.filter((_, k) => k !== i)).most);
+  return left.indexOf(Math.min(...left));
+}
+export const FIT_OK = 0.6; // metres a corner may be off: more is a wrong corner, not a hand that shook
+// All corners are marked, but perhaps from another start or the other way round. Gives every order that fits: which corner each mark is.
+export function ordersThatFit(corners: V3[], room: V3[]): { order: number[]; fit: Fit }[] {
+  const n = corners.length, all = [];
+  for (const way of [1, -1]) for (let s = 0; s < n; s++) { const order = room.map((_, i) => (((s + way * i) % n) + n) % n); all.push({ order, fit: fitMarks(order.map((k) => corners[k]), room) }); }
+  return all.filter((o) => o.fit.most <= FIT_OK);
 }
 // Whether the two corners were marked the other way round: a person who marks them stands on the roof, so the roof is on their side.
 export function marksSwapped(a: V3, b: V3, eye: V3): boolean {

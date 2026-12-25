@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 import Link from 'next/link';
 import { useDesign } from '@/lib/useDesign';
 import { api, fmt } from '@/lib/client';
-import { arModel, arRoofs, AR_MAX_PANELS, cornerPairs, type ArModel, type CornerPair } from '@/lib/ar';
+import { arModel, arRoofs, AR_MAX_PANELS, roofCorners, type ArModel, type Corner } from '@/lib/ar';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
 import type { ArInfo, ArScene } from '@/lib/arScene';
 import type { Take } from '@/lib/arCapture';
@@ -24,7 +24,7 @@ const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAI
 
 export default function ArScreen({ id, share }: { id?: string; share?: string }) {
   const { design, project, settings, mods, error } = useDesign(id, share);
-  const [way, setWay] = useState<Way>('asking'), [roofId, setRoofId] = useState(''), [side, setSide] = useState(0);
+  const [way, setWay] = useState<Way>('asking'), [roofId, setRoofId] = useState('');
   const [live, setLive] = useState(false), [info, setInfo] = useState<ArInfo | null>(null), [said, setSaid] = useState(''), [fault, setFault] = useState('');
   const [bare, setBare] = useState(false), [outline, setOutline] = useState(true), [file, setFile] = useState(''), [link, setLink] = useState('');
   const [takes, setTakes] = useState<Take[]>([]), [fresh, setFresh] = useState(''), [word, setWord] = useState(''); // videos and panoramas of this visit; fresh = the one just made; word = what went wrong with one
@@ -34,7 +34,7 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   const roofs = useMemo(() => (design ? arRoofs(design, mods) : []), [design, mods]);
   const roof = roofs.find((r) => r.shed.id === roofId) || roofs[0];
   const model = useMemo(() => (design && roof ? arModel(design, mods, roof.shed.id) : null), [design, mods, roof]);
-  const pairs = useMemo(() => (model ? cornerPairs(model.edge) : []), [model]), pair = pairs[side % Math.max(pairs.length, 1)];
+  const corners = useMemo(() => (model ? roofCorners(model.edge) : []), [model]);
   const home = share ? `/view/${share}` : `/designs/${id}`;
 
   useEffect(() => {
@@ -55,13 +55,13 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   }, [way, rid, type, share, id]);
 
   const openLive = async () => {
-    if (!model || !pair || !project || !root.current) return;
+    if (!model || !project || !root.current) return;
     setFault(''); setSaid(''); setWord(''); setFresh(''); setBare(false); setOutline(true); setLive(true);
     const now = new Date(), day = dayOfYear(now.getMonth(), now.getDate()), hour = now.getUTCHours() + now.getUTCMinutes() / 60 + project.utcOffset;
     try {
       const { ArScene } = await import('@/lib/arScene');
       ar.current?.dispose();
-      const s = ar.current = new ArScene(root.current, model, pair, sunVector(project.lat, day, clockToSolar(hour, day, project.lng, project.utcOffset)), setInfo, () => { setLive(false); fingers.current.clear(); },
+      const s = ar.current = new ArScene(root.current, model, sunVector(project.lat, day, clockToSolar(hour, day, project.lng, project.utcOffset)), setInfo, () => { setLive(false); fingers.current.clear(); },
         (t) => { if (typeof t === 'string') { setWord(t); return; } setWord(''); setTakes((l) => [t, ...l]); setFresh(t.url); navigator.vibrate?.(30); });
       setInfo(s.info);
       await s.start();
@@ -86,7 +86,6 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
   // from here until the end of the recording the panels cannot be moved
   const record = (kind: 'video' | 'pano') => { fingers.current.clear(); setWord(info?.film ? ar.current?.record(kind) || '' : NO_CAMERA); };
   const forget = (t: Take) => { URL.revokeObjectURL(t.url); setTakes((l) => l.filter((q) => q !== t)); setFresh(''); };
-  const nextSide = useCallback(() => { const n = (side + 1) % pairs.length; setSide(n); ar.current?.again(pairs[n]); setSaid(''); }, [side, pairs]);
   // placed: one finger moves the design over the roof, two fingers turn it
   const down = (e: RPointer) => { if (info?.take || fresh || (e.target as HTMLElement).closest('button')) return; if (bare) { setBare(false); return; } fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); };
   const move = (e: RPointer) => {
@@ -109,18 +108,17 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
           : !model ? <><p>This design has no panels on a roof yet.</p>{!share && <Link className="btn primary" href={`/designs/${id}/edit`}>Add panels</Link>}</>
           : !ok ? <p>{model.panels > AR_MAX_PANELS ? `The camera view shows up to ${AR_MAX_PANELS} panels. This roof has ${model.panels}.` : 'This layout has too many separate stands for the camera view. Put the panels closer together, in fewer and larger sets.'}</p> : <>
             <p className="arp-lead">{model.panels} panel{model.panels > 1 ? 's' : ''}, {fmt(model.kwp)} kWp, shown in true size{roofs.length > 1 ? ` on ${roof.shed.name}` : ''}.</p>
-            {roofs.length > 1 && <div className="seg arp-roofs">{roofs.map((r) => <button key={r.shed.id} className={r === roof ? 'on' : ''} onClick={() => { setRoofId(r.shed.id); setSide(0); }}>{r.shed.name}</button>)}</div>}
-            <Plan model={model} pair={way === 'apple' ? null : pair} />
+            {roofs.length > 1 && <div className="seg arp-roofs">{roofs.map((r) => <button key={r.shed.id} className={r === roof ? 'on' : ''} onClick={() => setRoofId(r.shed.id)}>{r.shed.name}</button>)}</div>}
+            <Plan model={model} corners={way === 'apple' ? [] : corners} />
             {way === 'asking' && <p className="muted">Checking this phone…</p>}
             {way === 'live' && <>
               <ol className="arp-steps">
-                <li>Stand on the roof and open the camera. Move the phone slowly until it finds the floor.</li>
-                <li>Mark corner 1 ({pair.from}), where the walls meet the floor. Walk {fmt(pair.length, 1)} m to corner 2 ({pair.to}) and mark it.</li>
-                <li>The panels appear in their place. Walk around and under them.</li>
+                <li>Find the corners on the roof first: {corners.map((c, i) => `${i + 1} ${c.name}`).join(', ')}.</li>
+                <li>Open the camera and go to corner 1. Put the ring exactly where the walls meet the floor and mark it. Then do the same at {corners.slice(1, -1).map((_, i) => i + 2).join(', ')} and {corners.length}.</li>
+                <li>After the last corner the structure goes up, and then the panels. Walk around and under them.</li>
                 <li>Press <b>Video</b> or <b>Panorama</b> to keep what you see, with the panels in it.</li>
               </ol>
               <button className="btn primary arp-go" onClick={openLive}>Open the camera</button>
-              {pairs.length > 1 && <button className="btn arp-go" onClick={nextSide}>Use two other corners</button>}
             </>}
             {way === 'apple' && <>
               <ol className="arp-steps">
@@ -146,24 +144,30 @@ export default function ArScreen({ id, share }: { id?: string; share?: string })
       <div ref={root} className={`arv${live ? ' on' : ''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
         {live && info?.take && <Recording info={info} ar={ar.current} />}
         {live && !info?.take && just && <div className="arv-shot"><Shot take={just} name={project.name} onForget={() => forget(just)} /><button className="arv-main" onClick={() => setFresh('')}>Back to the camera</button></div>}
-        {live && info && model && pair && !bare && !info.take && !just && <>
+        {live && info && model && !bare && !info.take && !just && <>
           <div className="arv-top">
-            {info.step === 'placed' ? <div className="arv-chip"><b>{model.panels} panels</b> {fmt(model.kwp)} kWp</div> : <Plan model={model} pair={pair} at={info.step === 'corner1' ? 1 : 2} small />}
+            {info.step === 'placed' ? <div className="arv-chip"><b>{model.panels} panels</b> {fmt(model.kwp)} kWp</div> : <Plan model={model} corners={corners} info={info} />}
             <button className="arv-x" onClick={() => ar.current?.stop()} aria-label="Close the camera view"><I d={ICONS.x} /></button>
           </div>
           <div className="arv-low" role="status">
             {(said || word) && <div className="arv-say">{said || word}</div>}
-            {info.step === 'corner1' || info.step === 'corner2' ? <>
-              <Guide info={info} pair={pair} />
-              <button className="arv-main" onClick={mark} disabled={!info.floor}>Mark corner {info.step === 'corner1' ? 1 : 2}</button>
-              <div className="arv-row">{info.step === 'corner2' ? <button onClick={() => { ar.current?.back(); setSaid(''); }}>Corner 1 again</button> : <>{pairs.length > 1 && <button onClick={nextSide}>Other corners</button>}<button disabled={!info.floor} onClick={() => setSaid(ar.current?.drop() || '')}>Place by hand</button></>}</div>
+            {info.step === 'corner' ? <>
+              <Guide info={info} corners={corners} />
+              <button className="arv-main" onClick={mark} disabled={!info.floor}>Mark corner {info.n + 1}</button>
+              <div className="arv-row">
+                {info.last >= 0 && <button onClick={() => { ar.current?.back(); setSaid(''); }}>Corner {info.last + 1} again</button>}
+                {ar.current?.canSkip() && <button onClick={() => { ar.current?.skip(); setSaid(''); }}>Skip corner {info.n + 1}</button>}
+                {info.last < 0 && <button disabled={!info.floor} onClick={() => setSaid(ar.current?.drop() || '')}>Place by hand</button>}
+              </div>
             </> : info.step === 'check' ? <>
-              <p>{info.level ? `Corner 2 is ${fmt(Math.abs(info.level), 1)} m ${info.level > 0 ? 'higher' : 'lower'} than corner 1. Aim at the roof floor, not at the top of a wall.` : `You marked ${fmt(pair.length + info.fault, 1)} m, but this side is ${fmt(pair.length, 1)} m in the design.`}</p>
-              <button className="arv-main" onClick={() => ar.current?.again()}>Mark again</button>
+              <p>{info.off ? `The corners do not fit together. Corner ${info.n + 1} seems to be in the wrong place.`
+                : info.level ? `Corner ${info.n + 1} is ${fmt(Math.abs(info.level), 1)} m ${info.level > 0 ? 'higher' : 'lower'} than corner ${info.last + 1}. Aim at the roof floor, not at the top of a wall.`
+                : `From corner ${info.last + 1} to corner ${info.n + 1} you marked ${fmt(apart(corners, info) + info.fault, 1)} m. The design has ${fmt(apart(corners, info), 1)} m. Is this the right corner?`}</p>
+              <button className="arv-main" onClick={() => ar.current?.back()}>Mark corner {info.n + 1} again</button>
               <div className="arv-row"><button onClick={() => ar.current?.accept()}>Use it anyway</button></div>
             </> : <>
               {info.turned ? <><p>By the compass, the panels face the wrong way here.</p><div className="arv-row"><button className="on" onClick={() => ar.current?.turnRound()}>Turn them round</button><button onClick={() => ar.current?.keepSide()}>It is right</button></div></>
-                : <p>Walk around it. One finger moves the design, two fingers turn it.</p>}
+                : <p>{info.off > 0 && `Your corners fit the design to ${fmt(info.off, 2)} m. `}Walk around it. One finger moves the design, two fingers turn it.</p>}
               <div className="arv-row arv-film"><button onClick={() => record('video')}><I d={ICONS.video} />Video</button><button onClick={() => record('pano')}><I d={ICONS.pano} />Panorama</button></div>
               <div className="arv-row"><button onClick={() => { ar.current?.again(); setSaid(''); setWord(''); }}>Mark again</button><button onClick={() => { setOutline(!outline); ar.current?.showOutline(!outline); }}>{outline ? 'Hide outline' : 'Show outline'}</button><button onClick={() => setBare(true)}>Hide buttons</button></div>
             </>}
@@ -198,31 +202,36 @@ function Shot({ take, name, onForget }: { take: Take; name: string; onForget: ()
   const save = () => { const a = document.createElement('a'); a.href = take.url; a.download = take.file.name; document.body.appendChild(a); a.click(); a.remove(); setState('Saved to the downloads of this phone.'); };
   const share = () => { navigator.share({ files: [take.file], title: name }).then(() => setState(''), (e) => { if (e?.name !== 'AbortError') setState('Sharing did not work here. Save it, and share it from the gallery of the phone.'); }); };
   return <div className="shot">
-    {take.kind === 'video' ? <video src={take.url} controls playsInline muted preload="auto" /> : <div className="shot-wide"><img src={take.url} alt="Panorama of the roof with the panels" /></div>}
+    {take.kind === 'video' ? <video src={take.url} controls playsInline muted preload="auto" /> : <div className="shot-wide"><img src={take.url} alt="Panorama of the roof with the panels" onLoad={(e) => { const box = e.currentTarget.parentElement!; box.scrollLeft = (box.scrollWidth - box.clientWidth) / 2; }} /></div>}
     <div className="shot-row"><button className="on" onClick={save}>Save</button>{can && <button onClick={share}>Share</button>}<button onClick={onForget}>Delete</button></div>
     <p>{state || `${take.kind === 'video' ? `Video, ${take.secs} s` : 'Panorama. Slide it to see all of it'}, ${fmt(take.file.size / 1e6, 1)} MB`}</p>
   </div>;
 }
 
-function Guide({ info, pair }: { info: ArInfo; pair: CornerPair }) {
+const apart = (corners: Corner[], { n, last }: ArInfo) => (last < 0 ? 0 : Math.hypot(corners[n].at[0] - corners[last].at[0], corners[n].at[2] - corners[last].at[2])); // metres in the design between this corner and the one before
+function Guide({ info, corners }: { info: ArInfo; corners: Corner[] }) {
   if (!info.floor) return <p>Point the camera at the roof floor and move the phone slowly.</p>;
+  const far = apart(corners, info), many = info.done & (info.done - 1);
   return <>
-    <p>{info.step === 'corner1' ? <>Go to the <b>{pair.from}</b> corner. Put the ring where the walls meet the floor.</> : <>Walk to the <b>{pair.to}</b> corner. Put the ring where the walls meet the floor.</>}</p>
-    <div className="arv-num">{info.step === 'corner2' && <span>{fmt(info.side, 1)} of {fmt(pair.length, 1)} m</span>}{info.far > 4 && <span className="far">Go closer: the corner is {fmt(info.far, 0)} m away</span>}</div>
+    <p>{info.last < 0 ? 'Go to' : 'Walk to'} corner <b>{info.n + 1}</b> ({corners[info.n].name}). Put the ring exactly where the walls meet the floor.{many ? ` The pale ${info.n + 1} shows where the design has it.` : ''}</p>
+    <div className="arv-num">{info.last >= 0 && <span>{fmt(info.side, 1)} of {fmt(far, 1)} m from corner {info.last + 1}</span>}{info.far > 4 && <span className="far">Go closer: the ring is {fmt(info.far, 0)} m away</span>}</div>
   </>;
 }
 
-// The roof from above with its panels, north up, and the two corners to mark.
-function Plan({ model, pair, at, small }: { model: ArModel; pair: CornerPair | null; at?: 1 | 2; small?: boolean }) {
+// The roof from above with its panels and the numbers of the corners. North is up; in the camera view (info) the top is where the phone looks.
+function Plan({ model, corners, info }: { model: ArModel; corners: Corner[]; info?: ArInfo }) {
   const xs = model.edge.map((p) => p[0]), zs = model.edge.map((p) => p[2]), x0 = Math.min(...xs), z0 = Math.min(...zs), w = Math.max(...xs) - x0, h = Math.max(...zs) - z0, u = Math.max(w, h) / 100, pad = 13 * u;
-  const pts = (l: number[][]) => l.map(([x, z]) => `${x.toFixed(3)},${z.toFixed(3)}`).join(' ');
-  const dot = (p: [number, number, number], n: 1 | 2) => <g key={n} opacity={at && at !== n ? 0.55 : 1}><circle cx={p[0]} cy={p[2]} r={(small ? 9 : 6.5) * u} fill={at && at !== n ? '#8e8e93' : '#f08c00'} /><text x={p[0]} y={p[2]} fontSize={(small ? 12 : 8.5) * u} fontWeight="700" fill="#fff" textAnchor="middle" dominantBaseline="central">{n}</text></g>;
+  const small = !!info, turn = info && info.heading >= 0 ? -info.heading : 0, R = model.radius + pad * 1.6, seen = (c: number) => !!info && !!(info.done & (1 << c)), now = (c: number) => !info || info.n === c;
+  const pts = (l: number[][]) => l.map(([x, z]) => `${x.toFixed(3)},${z.toFixed(3)}`).join(' '), upright = (x: number, z: number) => `rotate(${-turn} ${x} ${z})`;
   return (
-    <svg className={small ? 'arv-plan' : 'arp-plan'} viewBox={`${x0 - pad} ${z0 - pad} ${w + (small ? 2 : 3) * pad} ${h + 2 * pad}`} role="img" aria-label={pair ? `Plan of the roof. Corner 1 is ${pair.from}, corner 2 is ${pair.to}.` : 'Plan of the roof'}>
-      <polygon points={pts(model.edge.map((p) => [p[0], p[2]]))} fill={small ? 'rgba(255,255,255,.18)' : '#eceff2'} stroke={small ? '#fff' : '#8a949e'} strokeWidth={u} />
-      {model.boxes.filter((b) => b.kind === 'panel').map((b, i) => <polygon key={i} points={pts([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [b.at[0] + (b.x[0] * i + b.z[0] * j) / 2, b.at[2] + (b.x[2] * i + b.z[2] * j) / 2]))} fill="#1c3f72" stroke="#cfd6dd" strokeWidth={0.4 * u} />)}
-      {pair && <line x1={pair.a[0]} y1={pair.a[2]} x2={pair.b[0]} y2={pair.b[2]} stroke="#f08c00" strokeWidth={2 * u} />}
-      {pair && dot(pair.a, 1)}{pair && dot(pair.b, 2)}
+    <svg className={small ? 'arv-plan' : 'arp-plan'} viewBox={small ? `${-R} ${-R} ${2 * R} ${2 * R}` : `${x0 - pad} ${z0 - pad} ${w + 3 * pad} ${h + 2 * pad}`} role="img" aria-label={corners.length ? `Plan of the roof. ${corners.map((c, i) => `Corner ${i + 1} is ${c.name}`).join(', ')}.` : 'Plan of the roof'}>
+      <g transform={`rotate(${turn})`}>
+        <polygon points={pts(model.edge.map((p) => [p[0], p[2]]))} fill={small ? 'rgba(255,255,255,.18)' : '#eceff2'} stroke={small ? '#fff' : '#8a949e'} strokeWidth={u} />
+        {model.boxes.filter((b) => b.kind === 'panel').map((b, i) => <polygon key={i} points={pts([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [b.at[0] + (b.x[0] * i + b.z[0] * j) / 2, b.at[2] + (b.x[2] * i + b.z[2] * j) / 2]))} fill="#1c3f72" stroke="#cfd6dd" strokeWidth={0.4 * u} />)}
+        {!small && corners.map((c, i) => { const q = corners[(i + 1) % corners.length], dx = q.at[0] - c.at[0], dz = q.at[2] - c.at[2], l = Math.hypot(dx, dz), x = (c.at[0] + q.at[0]) / 2 + (dz / l) * 6 * u, y = (c.at[2] + q.at[2]) / 2 - (dx / l) * 6 * u, a = Math.atan(dz / (dx || 1e-9)) * 180 / Math.PI; return l > 22 * u && <text key={i} transform={`rotate(${a} ${x} ${y})`} x={x} y={y} fontSize={5.5 * u} fontWeight="600" fill="#5b636b" textAnchor="middle" dominantBaseline="central">{fmt(l, 1)} m</text>; })}
+        {corners.map(({ at: [x, , z] }, i) => <g key={i}><circle cx={x} cy={z} r={(small ? (now(i) ? 13 : 9) : 6.5) * u} fill={seen(i) ? '#34a853' : now(i) ? '#f08c00' : '#8e8e93'} /><text transform={upright(x, z)} x={x} y={z} fontSize={(small ? (now(i) ? 17 : 12) : 8.5) * u} fontWeight="700" fill="#fff" textAnchor="middle" dominantBaseline="central">{seen(i) ? '✓' : i + 1}</text></g>)}
+        {small && <text transform={upright(0, -R + 6 * u)} x="0" y={-R + 6 * u} fontSize={11 * u} fontWeight="700" fill="#ff8a80" textAnchor="middle" dominantBaseline="central">N</text>}
+      </g>
       {!small && <g transform={`translate(${x0 + w + pad * 1.4} ${z0 - pad * 0.1}) scale(${u})`}><path d="M0 -8L4 3L0 0L-4 3Z" fill="#d6363e" /><text y="10" fontSize="7" fontWeight="700" fill="#5b636b" textAnchor="middle">N</text></g>}
     </svg>
   );

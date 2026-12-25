@@ -355,12 +355,13 @@ export const SECTIONS: Section[] = [
       { kind: 'text', text: 'Open the design on the phone and press **See it on the roof (AR)**. Your customer finds the same button in a shared 3D model link.' },
       { kind: 'head', text: 'On an Android phone' },
       { kind: 'steps', items: [
+        'Look at the plan on the page first. It numbers the corners of the roof, clockwise from the north-west: 1, 2, 3, 4.',
         'Press **Open the camera** and allow the camera. Point it at the roof floor and move the phone slowly until a ring appears.',
-        'Go to the corner marked 1 on the small plan. Put the ring where the walls meet the floor and press **Mark corner 1**.',
-        'Walk to corner 2 and press **Mark corner 2**. The panels appear in their place, facing the right way.',
+        'Go to corner 1. Put the ring exactly where the walls meet the floor and press **Mark corner 1**. Do the same at every corner, in the order of the numbers. The small plan turns with you: its top is where the phone points.',
+        'After the last corner the structure goes up on the roof, and then the panels.',
         'Walk around and under them. **Hide buttons** clears the screen for a photo.',
       ] },
-      { kind: 'text', text: 'If a corner cannot be reached, press **Use two other corners**. With **Place by hand** you drag the design with one finger and turn it with two.' },
+      { kind: 'text', text: 'If a corner cannot be reached, press **Skip corner**. At least two corners are needed, and every further one makes the place more exact. With **Place by hand** you mark nothing: you drag the design with one finger and turn it with two.' },
       { kind: 'head', text: 'Video and panorama on Android' },
       { kind: 'text', text: 'The two buttons appear as soon as the panels stand on the roof. Allow the camera when Chrome asks, or the page gets no picture to record.' },
       { kind: 'table', head: ['Button', 'What it does'], rows: [
@@ -373,7 +374,7 @@ export const SECTIONS: Section[] = [
       { kind: 'text', text: 'This is Apple’s own camera view. Tap its round button for a photo, or hold it for a video. It has no panorama, and a touch can still move the panels.' },
       { kind: 'table', head: ['What you see', 'What to do'], rows: [
         ['The ring does not appear', 'Go where there is more light, and point at a part of the floor with marks or joints. A plain, wet or shiny floor is hard for the camera'],
-        ['The side you marked has another length than in the design', 'Mark the corners again. If the length is still different, measure the roof and correct the design'],
+        ['The side you marked has another length than in the design', 'Check on the plan that you stand at the right corner, and mark it again. If the length is still different, measure the roof and correct the design'],
         ['The panels face the wrong way by the compass', 'Press **Turn them round**, or **It is right** if they are correct'],
         ['**Video** or **Panorama** says that there is no camera picture', 'Allow the camera for this site in Chrome, and open the camera view again. Or press **Hide buttons** and use the screen recorder of the phone'],
         ['The phone cannot show the camera view', 'On Android, use Chrome and update **Google Play Services for AR**. Some phones do not support it'],
