@@ -23,7 +23,8 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
   const dropShed = () => { setSheds((l) => l.filter((_, i) => i !== at)); setAt((i) => Math.max(0, Math.min(i, sheds.length - 2))); };
   const [loc, setLoc] = useState('');
   const [pos, setPos] = useState<{ lat: number; lng: number } | null>(null);
-  const [matches, setMatches] = useState<{ label: string; lat: number; lng: number }[]>([]);
+  const [within, setWithin] = useState(0); // how far the place found reaches around the pin, in metres (0 = an exact spot)
+  const [matches, setMatches] = useState<{ label: string; lat: number; lng: number; within?: number }[]>([]);
   const [f, setF] = useState({ name: '', clientName: '', phone: '', email: '', address: '', displayAddress: '', type: 'commercial' });
   const [matchNote, setMatchNote] = useState('');
   const [busy, setBusy] = useState('');
@@ -61,15 +62,15 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
   }
 
   // accuracy: only for the live location; it is dropped as soon as the pin is put anywhere else
-  async function place(lat: number, lng: number, label?: string, accuracy?: number) {
+  async function place(lat: number, lng: number, label?: string, accuracy?: number, reach = 0) {
     const running = seeking.current; seeking.current = null; running?.abort();
     setLive(accuracy === undefined ? null : { busy: false, accuracy });
-    setPos({ lat, lng }); setMatches([]); setMatchNote(''); setErr('');
+    setPos({ lat, lng }); setWithin(reach); setMatches([]); setMatchNote(''); setErr('');
     let address = label || '';
     if (!address) {
       try { address = (await once(`at:${lat.toFixed(5)},${lng.toFixed(5)}`, () => api(`/api/geocode?lat=${lat}&lng=${lng}`))).address || ''; } catch { /* address stays as typed */ }
     }
-    if (address) setF((s) => ({ ...s, address, displayAddress: s.displayAddress || address }));
+    if (address) setF((s) => ({ ...s, address, displayAddress: !s.displayAddress || s.displayAddress === s.address ? address : s.displayAddress })); // it follows the place until the user types their own
   }
 
   async function find() {
@@ -87,14 +88,14 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
           setMatches(r.results);
           setMatchNote(`This link has no exact position in it, only the name “${r.name}”. ${r.match === 'exact' ? 'These are the map matches for that name' : r.match === 'near' ? 'The exact place is not on the map; these are the nearest areas found' : 'Nothing in India has this name; these matches are in other countries'}: pick one, then drag the pin onto the roof. For an exact pin, copy the coordinates from Google Maps instead.`);
         } else {
-          await place(r.lat, r.lng);
+          await place(r.lat, r.lng, undefined, undefined, r.approx ? 500 : 0);
           if (r.approx) setMatchNote('This link gives the centre of the map view, not an exact pin. Check the pin and drag it onto the roof.');
         }
       } else {
         const r = await once(`q:${t.toLowerCase()}`, () => api(`/api/geocode?q=${encodeURIComponent(t)}`));
         if (!r.results.length) setErr('No place found with that name. Try a nearby town, or paste a Google Maps link.');
         // only an exact match inside India is placed straight away; anything less sure is offered as a choice
-        else if (r.results.length === 1 && r.match === 'exact') await place(r.results[0].lat, r.results[0].lng, r.results[0].label);
+        else if (r.results.length === 1 && r.match === 'exact') await place(r.results[0].lat, r.results[0].lng, r.results[0].label, undefined, r.results[0].within);
         else { setMatches(r.results); setMatchNote(r.match === 'near' ? 'The exact place is not on the map. These are the nearest areas found: pick one, then drag the pin onto the roof.' : r.match === 'abroad' ? 'Nothing in India has this name. These matches are in other countries: pick one only if that is really the site, or paste a Google Maps link instead.' : ''); }
       }
     } catch (e: any) { setErr(e.message); }
@@ -103,7 +104,7 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
 
   async function create() {
     const bad = sheds.findIndex((s) => !(Number(s.length) >= 1 && Number(s.length) <= 1000) || !(Number(s.width) >= 1 && Number(s.width) <= 1000));
-    if (mode === 'map' && !pos) { setErr(`Set the project location first: use your live location, paste a Google Maps link and press Find, or ${touch ? 'tap' : 'click on'} the map.`); return; }
+    if (mode === 'map' && !pos) { setErr('Set the project location first: use your live location, or paste a Google Maps link or type a place and press Find.'); return; }
     if (mode === 'shed' && bad >= 0) { setAt(bad); setErr(`Enter the length and width of shed ${bad + 1} in metres.`); return; }
     if (mode === 'shed') {
       const off = sheds.findIndex((s) => [[s.height, 80], [s.tilt, 60], [s.setback, 10]].some(([v, max]) => String(v).trim() === '' || !(Number(v) >= 0 && Number(v) <= Number(max))));
@@ -159,7 +160,7 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
               </div>
               {matchNote && <p className="muted small" style={{ margin: '0 0 6px' }}>{matchNote}</p>}
               {matches.length > 0 && (
-                <div className="results-list">{matches.map((m, i) => <button key={i} onClick={() => place(m.lat, m.lng, m.label)}>{m.label}</button>)}</div>
+                <div className="results-list">{matches.map((m, i) => <button key={i} onClick={() => place(m.lat, m.lng, m.label, undefined, m.within)}>{m.label}</button>)}</div>
               )}
             </div>
             <div className="cg-form">
@@ -178,10 +179,13 @@ export default function CreateProject({ onClose }: { onClose: () => void }) {
             </div>
             <div className="cg-map">
               {mode === 'map' ? (<>
-              <LocationPicker lat={pos?.lat ?? null} lng={pos?.lng ?? null} address={pos ? f.address : ''} accuracy={live?.accuracy} onChange={(a, b) => place(a, b)} />
+              {/* The map is made of paid tiles: it opens only when a place is known, and for the live location once that has settled. */}
+              {pos && !live?.busy ? (<>
+              <LocationPicker lat={pos.lat} lng={pos.lng} address={f.address} accuracy={live?.accuracy} within={within} onChange={(a, b) => place(a, b)} />
               <p className="muted small" style={{ marginTop: 8 }}>
-                {pos ? <>Pin at <b>{pos.lat.toFixed(6)}, {pos.lng.toFixed(6)}</b>. Drag the pin or {touch ? 'tap' : 'click'} the map to put it exactly on the roof.</> : `Find a location, or zoom in and ${touch ? 'tap' : 'click'} the map to drop the pin on the roof.`}
+                Pin at <b>{pos.lat.toFixed(6)}, {pos.lng.toFixed(6)}</b>. Drag the pin or {touch ? 'tap' : 'click'} the map to put it exactly on the roof.
               </p>
+              </>) : <div className="pick-map none"><p className="muted">{live?.busy ? 'The map opens when your location is found.' : 'The map opens here when you press Find or use your live location.'}</p></div>}
               </>) : (
                 <div>
                   <div className="shed-tabs">

@@ -1,6 +1,7 @@
 // Place search through OpenStreetMap Nominatim (free, light use only).
 export const GEO_UA = { 'User-Agent': 'solar-layout-planner/1.0 (local desktop app)', 'Accept-Language': 'en' };
-export type Hit = { label: string; lat: number; lng: number };
+// within: metres from the middle of the place to its edge, so a town can be shown from further away than a building
+export type Hit = { label: string; lat: number; lng: number; within: number };
 export type Match = 'exact' | 'near' | 'abroad';
 
 // Answers are remembered for 15 minutes, so repeating a search does not ask the map service again.
@@ -14,12 +15,19 @@ export async function remembered<T>(key: string, ask: () => Promise<T>): Promise
   return value;
 }
 
+// boundingbox: south, north, west, east in degrees
+export function halfSize(box: unknown): number {
+  const [s, n, w, e] = Array.isArray(box) ? box.map(Number) : [];
+  const m = Math.max(n - s, (e - w) * Math.cos((((s + n) / 2) * Math.PI) / 180)) * 55660;
+  return isFinite(m) && m > 0 ? Math.round(m) : 0;
+}
+
 const search = (q: string, india: boolean) => remembered(`s:${india ? 1 : 0}:${q.trim().toLowerCase()}`, () => searchNow(q, india));
 async function searchNow(q: string, india: boolean): Promise<Hit[]> {
   const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6${india ? '&countrycodes=in' : ''}&q=${encodeURIComponent(q)}`, { headers: GEO_UA, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`search answered ${r.status}`);
   const list = (await r.json()) as any[];
-  return list.map((x) => ({ label: x.display_name, lat: Number(x.lat), lng: Number(x.lon) })).filter((x) => isFinite(x.lat) && isFinite(x.lng));
+  return list.map((x) => ({ label: x.display_name, lat: Number(x.lat), lng: Number(x.lon), within: halfSize(x.boundingbox) })).filter((x) => isFinite(x.lat) && isFinite(x.lng));
 }
 
 // Shorter versions of the text, most specific first: a factory name or plot number is rarely on the map,

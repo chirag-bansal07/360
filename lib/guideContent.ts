@@ -101,7 +101,7 @@ export const SECTIONS: Section[] = [
         { t: 'Location', d: 'Paste a Google Maps link, paste coordinates such as 28.36257, 76.92095, or type a place name. Then press **Find**.' },
         { t: 'Use my live location', d: 'For when you stand at the site. Allow the browser to use your location, and the pin goes to where you are.' },
         { t: 'Project details', d: 'The project name and client name are required. The display address is the one printed in the report.' },
-        { t: 'Map', d: 'Drag the pin, or click the map, until the pin is exactly on the roof.' },
+        { t: 'Map', d: 'It opens after **Find** or your live location. Drag the pin, or click the map, until the pin is exactly on the roof. After a search for a town it starts further out: click your site to come closer.' },
         { t: 'Create project', d: 'Opens the project page. Press **Add new design** or the pencil to start drawing.' },
       ] },
       { kind: 'important', title: 'Put the pin on the roof', text: 'The location cannot be changed after the project is made, because the layout is tied to it. Links shared from a phone often hold only a place name. In that case press and hold on the roof in Google Maps, copy the coordinates and paste those.' },
