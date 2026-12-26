@@ -35,7 +35,9 @@ export type Block = {
 
 export type Pt = [number, number]; // [east, south] in metres
 // height = roof height at its lowest edge. tilt (degrees) and slopeAz (compass direction the roof slopes down towards) describe a sloped roof.
-export type Shed = { id: string; name: string; points: Pt[]; height: number; setback: number; tilt?: number; slopeAz?: number };
+// ridge = a roof with two slopes: the ridge line joins two places on the outline (see outlineAt in geometry.ts), and both sides slope
+// down from it by the tilt. slopeAz then only says which way the roof goes when the ridge is taken away.
+export type Shed = { id: string; name: string; points: Pt[]; height: number; setback: number; tilt?: number; slopeAz?: number; ridge?: [number, number] };
 export type Keepout = { id: string; name: string; points: Pt[] };
 
 // type: what the obstruction is. A skylight is a clear roof sheet, a fan is a roof exhaust fan (turbo ventilator),

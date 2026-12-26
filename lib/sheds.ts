@@ -2,7 +2,7 @@
 // A shed always takes everything on its roof with it: panel sets, obstructions, walkways and no-panel areas.
 import type { Block, Design, Keepout, ModuleSpec, Pt, Shed } from './types';
 import { findModule, structureOf } from './catalog';
-import { blockLayout, onLegs, blockYaw, clearanceOf, edgeLengths, insidePoint, pointInPoly, polyCentre, rad, ROOF_CLEARANCE, shedRoofY, shedUnder, toWorld } from './geometry';
+import { beside, blockLayout, blockSlots, cornerRidge, cutAt, fitBlock, middleRidge, onLegs, blockYaw, clearanceOf, edgeLengths, insidePoint, partAt, pointInPoly, polyArea, polyCentre, rad, ridgeOf, ROOF_CLEARANCE, roofParts, shedAzimuth, shedRoofY, shedUnder, toWorld } from './geometry';
 import { footprint, moveError, overlapError, shedError, type Foot, type Ref } from './placement';
 
 export type PickKind = 'block' | 'obstruction' | 'walkway' | 'shed' | 'keepout';
@@ -24,13 +24,15 @@ export function nextName(prefix: string, used: { name: string }[], from = used.l
 
 // ---------- panel sets follow their shed ----------
 // Flat roof: only the height follows the shed. Sloped roof: the set also lies in the roof plane (same tilt and direction).
+// A roof with a ridge has two planes: the middle of the set says which one it lies on.
 export function refit(d: Design, mods: ModuleSpec[], only?: string): Design {
   return {
     ...d, blocks: d.blocks.map((b0) => {
       let b = b0;
       if (!b.shedId || (only && b.shedId !== only)) return b;
-      const shed = d.sheds.find((s) => s.id === b.shedId);
-      if (!shed) return b;
+      const whole = d.sheds.find((s) => s.id === b.shedId);
+      if (!whole) return b;
+      const shed = partAt(whole, b.x, b.z);
       if (!((shed.tilt || 0) > 0)) {
         if (structureOf(b).legs) { b = onLegs(b, findModule(mods, b.moduleId)); return { ...b, roofRise: undefined, mountHeight: Math.round((shed.height + b.clearance!) * 1e4) / 1e4 }; }
         return { ...b, roofRise: undefined, mountHeight: r2(shed.height + clearanceOf(b)) };
@@ -47,6 +49,66 @@ export function refit(d: Design, mods: ModuleSpec[], only?: string): Design {
       return { ...nb, mountHeight: r2(shedRoofY(shed, fx, fz) + ROOF_CLEARANCE) };
     }),
   };
+}
+
+// ---------- a roof with two slopes ----------
+export const RIDGE_TILT = 5.7; // degrees a flat roof gets with its ridge: 1 in 10, the usual slope of a factory shed
+export type RidgeHow = 'auto' | 'middle' | 'other' | 'none' | [number, number]; // auto = where the corners show it, or else in the middle
+export function withRidge(s: Shed, how: RidgeHow): Shed {
+  const { ridge: _, ...one } = s;
+  if (how === 'none') return { ...one, slopeAz: s.slopeAz ?? shedAzimuth(s) };
+  const ridge = Array.isArray(how) ? how : how === 'auto' ? cornerRidge(s.points) || middleRidge(s.points) : middleRidge(s.points, how === 'other');
+  if (!ridge) return s;
+  const next: Shed = { ...one, tilt: (s.tilt || 0) > 0 ? s.tilt : RIDGE_TILT, ridge: ridge[0] < ridge[1] ? ridge : [ridge[1], ridge[0]] }, parts = roofParts(next);
+  return parts.length < 2 ? s : { ...next, slopeAz: southern(parts)[0].slopeAz };
+}
+const southern = (parts: Shed[]) => parts.slice().sort((a, b) => Math.abs(a.slopeAz! - 180) - Math.abs(b.slopeAz! - 180));
+// The side of the roof a new item goes to: the one with fewer panels, and when they are alike the one nearer to south.
+export function freeSide(d: Design, shed: Shed): Shed {
+  const parts = roofParts(shed); if (parts.length < 2) return parts[0];
+  const on = (q: Shed) => d.blocks.filter((b) => b.shedId === shed.id && partAt(shed, b.x, b.z).slopeAz === q.slopeAz).reduce((n, b) => n + b.rows * b.cols, 0);
+  return southern(parts).sort((a, b) => on(a) - on(b))[0];
+}
+// Panel sets that lie across a new ridge are divided: each side gets the rows and columns that fit in the
+// place the set covered there. Places without a panel stay empty. before = the design without the ridge, after = with it.
+// Where the roof had a ridge that was only moved, a set is divided when the new one goes well through it; else it keeps to its side.
+// The strip that has to stay free along the ridge may cost a row: when nothing is in the way, the sets reach that much further down.
+export function divideSets(before: Design, after: Design, mods: ModuleSpec[], shedId: string, uid: () => string): Design {
+  const near = divided(before, after, mods, shedId, uid, 0), far = divided(before, after, mods, shedId, uid, after.sheds.find((s) => s.id === shedId)?.setback || 0);
+  const sets = (d: Design) => d.blocks.filter((b) => b.shedId === shedId).map((b) => ({ kind: 'block', id: b.id })), n = (d: Design) => d.blocks.reduce((t, b) => t + (b.shedId === shedId ? blockSlots(b, findModule(mods, b.moduleId), d).active.length : 0), 0);
+  return n(far) > n(near) && !overlapError(far, mods, sets(far)) ? far : near;
+}
+function divided(before: Design, after: Design, mods: ModuleSpec[], shedId: string, uid: () => string, down: number): Design {
+  const shed = after.sheds.find((s) => s.id === shedId), line = shed && ridgeOf(shed); if (!shed || !line) return after;
+  const moved = before.sheds.some((s) => s.id === shedId && ridgeOf(s));
+  let made: Block[] = [];
+  const blocks = after.blocks.flatMap((b) => {
+    const old = before.blocks.find((q) => q.id === b.id);
+    if (b.shedId !== shedId || !old) return [b];
+    const m = findModule(mods, b.moduleId), L = blockLayout(old, m), yaw = blockYaw(old.azimuth), grow = shed.setback;
+    const foot = (g: number) => ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as Pt[]).map(([i, j]) => toWorld(old.x, old.z, yaw, i * (L.width / 2 + g), j * (L.depth / 2 + g)));
+    if (([1, -1] as const).some((s) => polyArea(cutAt(foot(0), line, s)) < (moved ? L.width * L.depth * 0.3 : 0.5))) return [b]; // it is on one side already
+    const empty = L.slots.filter((s) => old.removed.includes(s.key));
+    const sides = roofParts(shed).flatMap((part) => {
+      const a = rad(part.slopeAz!), f = foot(grow).map(([x, z]): Pt => (partAt(shed, x, z).slopeAz === part.slopeAz ? [x + Math.sin(a) * down, z - Math.cos(a) * down] : [x, z])), sign = beside([f[0], f[1]], f[2][0], f[2][1]) > 0 ? 1 : -1;
+      const points = f.reduce<Pt[]>((p, a, i) => cutAt(p, [a, f[(i + 1) % 4]], sign), part.points); // this side of the roof, as far as the set reached
+      if (points.length < 3) return [];
+      const lies: Block = { ...b, removed: [], tilt: b.ownTilt ? b.tilt : part.tilt!, azimuth: b.ownTilt ? b.azimuth : part.slopeAz! };
+      const nb: Block = { ...lies, ...fitBlock(lies, { ...part, points }, m) }, S = blockLayout(nb, m), y = blockYaw(nb.azimuth), c = Math.cos(yaw), s = Math.sin(yaw);
+      nb.removed = empty.length ? S.slots.filter((q) => { const [x, z] = toWorld(nb.x, nb.z, y, q.lx, q.lz), dx = x - old.x, dz = z - old.z, lx = dx * c - dz * s, lz = dx * s + dz * c; return empty.some((e) => Math.abs(e.lx - lx) < L.Lu / 2 && Math.abs(e.lz - lz) < L.Lv / 2); }).map((q) => q.key) : [];
+      return blockSlots(nb, m, { sheds: after.sheds }).usable ? [nb] : [];
+    });
+    if (!sides.length) return [b];
+    return sides.map((nb, i) => { if (!i) return nb; const n = { ...nb, id: uid(), name: nextName(`${shed.name} · set`, [...after.blocks, ...made].filter((q) => q.shedId === shedId)) }; made = [...made, n]; return n; });
+  });
+  return refit({ ...after, blocks }, mods, shedId);
+}
+// The same set on the other side of the ridge, as in a mirror. Null when the roof has no ridge.
+export function mirrorSet(d: Design, id: string, uid: () => string): Block | null {
+  const b = d.blocks.find((q) => q.id === id), shed = b && d.sheds.find((s) => s.id === b.shedId), line = shed && ridgeOf(shed); if (!b || !shed || !line) return null;
+  const [p, q] = line, l = Math.hypot(q[0] - p[0], q[1] - p[1]), far = beside(line, b.x, b.z), n: Pt = [-(q[1] - p[1]) / l, (q[0] - p[0]) / l];
+  return { ...b, id: uid(), name: nextName(`${shed.name} · set`, d.blocks.filter((o) => o.shedId === shed.id)), x: r3(b.x - 2 * far * n[0]), z: r3(b.z - 2 * far * n[1]), azimuth: turn360(b.azimuth + 180),
+    removed: b.removed.map((k) => { const [r, c] = k.split('-').map(Number); return `${r}-${b.cols - 1 - c}`; }) }; // it faces the other way, so its columns count from the other end
 }
 
 // ---------- what stands on a shed ----------

@@ -3,16 +3,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Design, ModuleSpec, Pt, Results } from './types';
+import type { Design, ModuleSpec, Pt, Results, Shed } from './types';
 import { findModule, structureOf } from './catalog';
 import { mountParts, partMatrix, type Part } from './mount';
-import { shedRoofY, shedUnder, shedNormal, blockSlots, blockYaw, designBounds, polyCentre, pointInPoly, rad, PANEL_THICK } from './geometry';
+import { bendAt, cutAt, nearOutline, outlineAt, ridgeOf, roofParts, shedRoofY, shedUnder, shedNormal, shedTopY, blockSlots, blockYaw, designBounds, polyCentre, pointInPoly, rad, PANEL_THICK } from './geometry';
 import { tileXY, metresPerPixel } from './mercator';
 import { imageryInfo, forgetImagery } from './imageryInfo';
 import { ridersOf } from './sheds';
 
 export type Selection = { kind: 'block' | 'obstruction' | 'walkway' | 'shed' | 'keepout'; id: string } | null;
-export type DrawKind = 'shed' | 'keepout';
+export type DrawKind = 'shed' | 'keepout' | 'ridge'; // ridge: two places on the outline of the selected shed
 export type ColorMode = 'normal' | 'access' | 'irradiance';
 export type Tool = 'select' | 'panels' | 'area'; // area: drag a box to select several items, a click adds or removes one
 type Item = NonNullable<Selection>;
@@ -28,6 +28,7 @@ export type EngineEvents = {
   onVertexMove?: (kind: DrawKind, id: string, index: number, x: number, z: number) => void;
   // closing: the next corner would land on the first one and finish the outline
   onDraw?: (info: { kind: DrawKind; points: Pt[]; cursor: Pt | null; closing?: boolean } | null) => void;
+  onRidgeMove?: (id: string, end: 0 | 1, at: number) => void; // one end of the ridge was dragged to this place on the outline
   onCorner?: (sides: [number, number] | null) => void; // a corner is being dragged: the lengths of its two sides now
   onDrawDone?: (kind: DrawKind, points: Pt[]) => void;
   // solar: set when a Google Solar API picture exists for the site; shown = it is the picture in use
@@ -219,7 +220,7 @@ export class Engine {
   private loupe: HTMLCanvasElement | null = null; // enlarged view beside the finger while a corner is dragged
   private handles: THREE.Mesh[] = [];
   private vdrag: null | { mesh: THREE.Mesh; y: number; ox: number; oz: number; touch: boolean } = null; // ox, oz = from the finger to the corner
-  private draw: null | { kind: DrawKind; pts: Pt[]; cursor: Pt | null; rect: boolean; aim: boolean } = null;
+  private draw: null | { kind: DrawKind; pts: Pt[]; cursor: Pt | null; rect: boolean; aim: boolean; on?: Pt[]; y: number } = null; // on = the outline both ends of a ridge lie on, y = the height the pointer is followed at
   private drawGroup = new THREE.Group();
 
   constructor(private el: HTMLElement, private opts: { lat: number; lng: number; interactive: boolean; plain?: boolean; share?: string; picture?: 'auto' | 'solar' | 'tiles'; ground?: { span: number; x: number; z: number } }, private events: EngineEvents = {}) {
@@ -541,17 +542,19 @@ export class Engine {
       line.renderOrder = 6;
       return line;
     };
-    const addHandles = (kind: DrawKind, id: string, pts: Pt[], y: Y) => {
-      if (!this.opts.interactive || this.also.length || this.selected?.kind !== kind || this.selected.id !== id) return;
+    const addHandles = (kind: DrawKind, id: string, pts: Pt[], y: Y, some = (_: number) => true) => {
+      const owner = kind === 'ridge' ? 'shed' : kind;
+      if (!this.opts.interactive || this.also.length || this.selected?.kind !== owner || this.selected.id !== id) return;
       pts.forEach(([x, z], index) => {
-        const h = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: '#ff8a00', depthTest: false }));
+        if (!some(index)) return;
+        const h = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: kind === 'ridge' ? '#ffffff' : '#ff8a00', depthTest: false }));
         h.position.set(x, y(x, z), z); h.renderOrder = 8;
-        h.userData = { vertex: { kind, id, index }, ref: { kind, id }, px: this.coarse ? 11 : 6.5, most: this.coarse ? 2.4 : 1.2 };
+        h.userData = { vertex: { kind, id, index }, ref: { kind: owner, id }, px: this.coarse ? 11 : 6.5, most: this.coarse ? 2.4 : 1.2 };
         this.content.add(h); this.handles.push(h);
       });
     };
     // a selected shed (or no-panel area) can be dragged by its outline or by this handle, which panels never cover
-    const addMover = (kind: DrawKind, id: string, pts: Pt[], y: Y) => {
+    const addMover = (kind: 'shed' | 'keepout', id: string, pts: Pt[], y: Y) => {
       const ref = { kind, id } as Item;
       if (!this.opts.interactive || this.tool === 'panels' || !(this.also.length ? this.also.some((a) => sameItem(a, ref)) : this.selected && sameItem(this.selected, ref))) return;
       const [cx, cz] = polyCentre(pts), xs = pts.map((q) => q[0]), zs = pts.map((q) => q[1]);
@@ -565,7 +568,8 @@ export class Engine {
     for (const sh of d.sheds || []) {
       if (sh.points.length < 3) continue;
       const hgt = Math.max(sh.height, 0.05);
-      const geo = new THREE.ExtrudeGeometry(shape(sh.points), { depth: hgt, bevelEnabled: false });
+      const ridge = ridgeOf(sh), rim = bendAt(sh.points, ridge); // the outline, with a point where the walls rise to the ridge
+      const geo = new THREE.ExtrudeGeometry(shape(rim), { depth: hgt, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
       if ((sh.tilt || 0) > 0) { // sloped roof: lift the top of the building to the roof plane
         const pos = geo.attributes.position;
@@ -582,26 +586,43 @@ export class Engine {
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData.sel = { kind: 'shed', id: sh.id };
       mesh.userData.locked = true;
-      const line = loop(sh.points, roofY, '#ffffff');
+      const line = loop(rim, roofY, '#ffffff');
       this.outlines.push({ line, kind: 'shed', id: sh.id });
+      const extra: THREE.Object3D[] = [];
+      if (ridge) {
+        const ends = ridge.map(([x, z]) => new THREE.Vector3(x, roofY(x, z), z));
+        const dash = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ends), new THREE.LineDashedMaterial({ color: '#ffffff', dashSize: 1.2, gapSize: 0.7, transparent: true, opacity: 0.9, depthTest: false })).computeLineDistances();
+        dash.renderOrder = 6;
+        this.outlines.push({ line: dash, kind: 'shed', id: sh.id });
+        // when the sun stands lower than the roof is steep, the shadow on the ground is that of the ridge
+        const wall = new THREE.BufferGeometry().setFromPoints([0, 1].flatMap((i) => [new THREE.Vector3(ends[i].x, 0, ends[i].z), new THREE.Vector3(ends[i].x, ends[i].y - 0.2, ends[i].z)]));
+        wall.setIndex([0, 1, 2, 2, 1, 3]);
+        const cast = new THREE.Mesh(wall, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }));
+        cast.castShadow = true;
+        extra.push(dash, cast);
+      }
       // a line up every corner, so the plain walls read as separate faces
       const corners = new THREE.LineSegments(
-        new THREE.BufferGeometry().setFromPoints(sh.points.flatMap(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, roofY(x, z) - 0.05, z)])),
+        new THREE.BufferGeometry().setFromPoints(rim.flatMap(([x, z]) => [new THREE.Vector3(x, 0, z), new THREE.Vector3(x, roofY(x, z) - 0.05, z)])),
         new THREE.LineBasicMaterial({ color: '#86909b' }));
       // The roof stays see-through so the satellite picture shows in the plan. Three layers: "cover" draws nothing and marks
       // the roof for the ground picture, "roof" is the tint, "shade" the shadows that fall on it. The highest roof comes
       // first and marks its place with a 2, so a lower roof seen through it shows no shadows there.
-      const flat = flatShape(sh.points, top), [px, pz] = polyCentre(sh.points);
-      const cover = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp }));
-      const roof = new THREE.Mesh(flat, new THREE.MeshLambertMaterial({ color: '#dfe6ee', transparent: true, opacity: 0.42, depthWrite: false }));
-      const shade = new THREE.Mesh(flat, new THREE.ShadowMaterial({ depthWrite: false, stencilWrite: true, stencilRef: 2, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
-      cover.renderOrder = -1; shade.renderOrder = 1 / (2 + top(px, pz)); // before the ground picture; after the tints, the highest first
-      shade.receiveShadow = true;
-      this.roofShade.push({ mat: shade.material, up: shedNormal(sh) });
-      for (const o of [line, corners, cover, roof, shade]) o.userData.ref = mesh.userData.sel; // all of it moves when the shed is dragged
-      this.content.add(cover, mesh, roof, shade, line, corners); this.pickables.push(mesh);
+      for (const part of roofParts(sh)) {
+        const flat = flatShape(part.points, top), [px, pz] = polyCentre(part.points);
+        const cover = new THREE.Mesh(flat, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false, stencilWrite: true, stencilRef: 1, stencilZPass: THREE.ReplaceStencilOp }));
+        const roof = new THREE.Mesh(flat, new THREE.MeshLambertMaterial({ color: '#dfe6ee', transparent: true, opacity: 0.42, depthWrite: false }));
+        const shade = new THREE.Mesh(flat, new THREE.ShadowMaterial({ depthWrite: false, stencilWrite: true, stencilRef: 2, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
+        cover.renderOrder = -1; shade.renderOrder = 1 / (2 + top(px, pz)); // before the ground picture; after the tints, the highest first
+        shade.receiveShadow = true;
+        this.roofShade.push({ mat: shade.material, up: shedNormal(part) });
+        extra.push(cover, roof, shade);
+      }
+      for (const o of [line, corners, ...extra]) o.userData.ref = mesh.userData.sel; // all of it moves when the shed is dragged
+      this.content.add(mesh, line, corners, ...extra); this.pickables.push(mesh);
       addMover('shed', sh.id, sh.points, roofY);
       addHandles('shed', sh.id, sh.points, roofY);
+      if (ridge) addHandles('ridge', sh.id, ridge, roofY, (i) => sh.ridge![i] % 1 !== 0); // an end that is a corner of the outline moves with that corner
       if (this.opts.interactive && d.sheds.length > 1) { // names, so the sheds can be told apart
         const map = labelTexture(sh.name), pic = map.image as HTMLCanvasElement;
         const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, transparent: true }));
@@ -616,11 +637,13 @@ export class Engine {
       const [cx, cz] = polyCentre(k.points);
       const under = (d.sheds || []).filter((sh) => pointInPoly(cx, cz, sh.points));
       const ky: Y = (x, z) => under.reduce((h, sh) => Math.max(h, shedRoofY(sh, x, z)), 0) + 0.14; // lies on the roof it is drawn over
-      const mesh = new THREE.Mesh(flatShape(k.points, ky), new THREE.MeshBasicMaterial({ color: '#e5484d', transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }));
+      const bend = under.map(ridgeOf).find((l) => l && [1, -1].every((s) => cutAt(k.points, l, s as 1 | -1).length > 2)) || null; // it goes over the ridge of this roof
+      const pieces = (bend ? [cutAt(k.points, bend, 1), cutAt(k.points, bend, -1)] : [k.points]).map((p) => flatShape(p, ky)), mesh = new THREE.Mesh(pieces.length > 1 ? mergeGeometries(pieces)! : pieces[0], new THREE.MeshBasicMaterial({ color: '#e5484d', transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide }));
+      if (pieces.length > 1) pieces.forEach((p) => p.dispose());
       mesh.renderOrder = 3;
       mesh.userData.sel = { kind: 'keepout', id: k.id };
       mesh.userData.locked = true;
-      const line = loop(k.points, (x, z) => ky(x, z) + 0.02, '#e5484d');
+      const line = loop(bendAt(k.points, bend), (x, z) => ky(x, z) + 0.02, '#e5484d');
       this.outlines.push({ line, kind: 'keepout', id: k.id });
       line.userData.ref = mesh.userData.sel;
       this.content.add(mesh, line); this.pickables.push(mesh);
@@ -895,7 +918,9 @@ export class Engine {
   // aim: for touch screens. The corner is not where the finger is (which would hide it) but under a crosshair that stays in
   // the middle of the map: the map is moved below it and addCorner() sets the corner. A tap brings that place under the crosshair.
   startDraw(kind: DrawKind, rect = false, aim = false) {
-    this.draw = { kind, pts: [], cursor: null, rect, aim };
+    const shed = kind === 'ridge' ? this.design?.sheds.find((s) => this.selected?.kind === 'shed' && s.id === this.selected.id) : null;
+    if (kind === 'ridge' && !shed) return;
+    this.draw = { kind, pts: [], cursor: null, rect, aim, ...(shed ? { on: shed.points, y: shedTopY(shed) } : { y: 0 }) };
     this.renderer.domElement.style.cursor = 'crosshair';
     this.redrawPreview();
     this.tellDraw();
@@ -904,7 +929,7 @@ export class Engine {
   private tellDraw() {
     const d = this.draw;
     if (!d) return;
-    const c = d.cursor, closing = !d.rect && d.pts.length >= 3 && !!c && Math.hypot(c[0] - d.pts[0][0], c[1] - d.pts[0][1]) < this.closeRadius();
+    const c = d.cursor, closing = !d.rect && !d.on && d.pts.length >= 3 && !!c && Math.hypot(c[0] - d.pts[0][0], c[1] - d.pts[0][1]) < this.closeRadius();
     this.events.onDraw?.({ kind: d.kind, points: [...d.pts], cursor: c, closing });
   }
   private aimMoved() {
@@ -912,9 +937,15 @@ export class Engine {
     this.camera.updateMatrixWorld();
     this.ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const p = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
-    this.draw.cursor = p ? [p.x, p.z] : null;
+    this.draw.cursor = p ? this.onEdge(p.x, p.z) : null;
     this.redrawPreview();
     this.tellDraw();
+  }
+  // While a ridge is drawn, the pointer stands for the nearest place on the outline, and near the middle of a side for that middle.
+  private onEdge(x: number, z: number): Pt {
+    const on = this.draw?.on; if (!on) return [x, z];
+    const at = nearOutline(on, x, z), side = Math.floor(at), mid = outlineAt(on, side + 0.5), q = outlineAt(on, at), a = outlineAt(on, side), b = outlineAt(on, side + 1);
+    return Math.hypot(mid[0] - q[0], mid[1] - q[1]) < Math.max(this.closeRadius() * 1.2, Math.hypot(b[0] - a[0], b[1] - a[1]) * 0.04) ? mid : q;
   }
   // Sets a corner under the crosshair. False when there is no ground there or it is the corner just set.
   addCorner(): boolean {
@@ -925,7 +956,7 @@ export class Engine {
     return !!c && this.placeCorner(c[0], c[1]);
   }
   private placeCorner(x: number, z: number): boolean {
-    const d = this.draw!, pt: Pt = [Math.round(x * 100) / 100, Math.round(z * 100) / 100];
+    const d = this.draw!, pt: Pt = d.on ? this.onEdge(x, z) : [Math.round(x * 100) / 100, Math.round(z * 100) / 100];
     if (!d.rect && d.pts.length >= 3 && Math.hypot(pt[0] - d.pts[0][0], pt[1] - d.pts[0][1]) < this.closeRadius()) return this.finishDraw();
     const last = d.pts[d.pts.length - 1];
     if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 0.05) return false; // second click of a double-click
@@ -933,7 +964,9 @@ export class Engine {
       d.pts = this.rectFrom(d.pts[0], d.pts[1], pt); d.rect = false;
       return this.finishDraw();
     }
+    if (d.on && last && Math.floor(nearOutline(d.on, pt[0], pt[1])) === Math.floor(nearOutline(d.on, last[0], last[1]))) return false; // a ridge ends on another side than it starts
     d.pts.push(pt);
+    if (d.on && d.pts.length === 2) return this.finishDraw();
     if (!d.aim) d.cursor = pt;
     this.redrawPreview();
     this.tellDraw();
@@ -960,7 +993,7 @@ export class Engine {
   }
   finishDraw() {
     const d = this.draw;
-    if (!d || d.pts.length < 3 || d.rect) return false;
+    if (!d || d.pts.length < (d.on ? 2 : 3) || d.rect) return false;
     this.draw = null;
     this.redrawPreview();
     this.renderer.domElement.style.cursor = 'default';
@@ -1002,7 +1035,13 @@ export class Engine {
     this.drawGroup.traverse((o: any) => { o.geometry?.dispose(); o.material?.dispose(); });
     this.drawGroup.clear();
     const d = this.draw;
-    if (d && d.pts.length) {
+    if (d?.on) { // the middle of every side is marked: a ridge mostly runs from middle to middle
+      const r = Math.max(this.closeRadius() * 0.5, 0.2), dot = ([x, z]: Pt, color: string, k = 1) => { const m = new THREE.Mesh(new THREE.SphereGeometry(r * k, 14, 10), new THREE.MeshBasicMaterial({ color, depthTest: false })); m.position.set(x, d.y + 0.3, z); m.renderOrder = 10; this.drawGroup.add(m); };
+      d.on.forEach((_, i) => dot(outlineAt(d.on!, i + 0.5), '#ffffff', 0.7));
+      const ends = [...d.pts, ...(d.cursor ? [d.cursor] : [])].slice(0, 2);
+      if (ends.length === 2) { const line = this.band(ends.map(([x, z]) => new THREE.Vector3(x, d.y + 0.3, z)), '#ffb000'); line.renderOrder = 9; this.drawGroup.add(line); }
+      ends.forEach((p) => dot(p, '#ff8a00', 1.2));
+    } else if (d && d.pts.length) {
       const color = d.kind === 'shed' ? '#ffb000' : '#ff5a5f';
       const pts = d.rect && d.pts.length === 2 && d.cursor ? this.rectFrom(d.pts[0], d.pts[1], d.cursor) : [...d.pts, ...(d.cursor ? [d.cursor] : [])];
       const v = pts.map(([x, z]) => new THREE.Vector3(x, 0.3, z));
@@ -1073,8 +1112,17 @@ export class Engine {
     const v = this.vdrag, d = this.design;
     if (!v || !d) return;
     const u = v.mesh.userData.vertex as { kind: DrawKind; id: string; index: number };
-    const from = (u.kind === 'shed' ? d.sheds : d.keepouts).find((o) => o.id === u.id);
+    const from = (u.kind === 'keepout' ? d.keepouts : d.sheds).find((o) => o.id === u.id);
     if (!from) return;
+    if (u.kind === 'ridge') { // the end slides along the outline; the lengths are those from it to the two corners of its side
+      const on = from.points, at = this.ridgeAt(on, v.mesh.position.x, v.mesh.position.z), end = outlineAt(on, at), other = outlineAt(on, (from as Shed).ridge![1 - u.index]), side = Math.floor(at);
+      v.mesh.position.x = end[0]; v.mesh.position.z = end[1];
+      this.redrawPreview();
+      const line = this.band([end, other].map(([x, z]) => new THREE.Vector3(x, v.y + 0.05, z)), '#ff8a00');
+      line.renderOrder = 9; this.drawGroup.add(line);
+      this.events.onCorner?.([side, side + 1].map((i) => { const c = outlineAt(on, i); return Math.hypot(c[0] - end[0], c[1] - end[1]); }) as [number, number]);
+      return;
+    }
     const pts = from.points.map((p, i): Pt => (i === u.index ? [v.mesh.position.x, v.mesh.position.z] : p)), n = pts.length;
     this.redrawPreview();
     const line = this.band([...pts, pts[0]].map(([x, z]) => new THREE.Vector3(x, v.y + 0.05, z)), '#ff8a00');
@@ -1082,6 +1130,11 @@ export class Engine {
     this.drawGroup.add(line);
     const side = (q: Pt) => Math.hypot(q[0] - pts[u.index][0], q[1] - pts[u.index][1]);
     this.events.onCorner?.([side(pts[(u.index + n - 1) % n]), side(pts[(u.index + 1) % n])]);
+  }
+  // The place on the outline nearest to a point; close to the middle of a side it is that middle.
+  private ridgeAt(on: Pt[], x: number, z: number): number {
+    const at = nearOutline(on, x, z), side = Math.floor(at), a = outlineAt(on, side), b = outlineAt(on, side + 1), len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return Math.abs(at - side - 0.5) * len < Math.min(0.4, len * 0.03) ? side + 0.5 : at;
   }
   private showLoupe(x: number, y: number) {
     const r = this.el.getBoundingClientRect(), S = 128;
@@ -1196,8 +1249,8 @@ export class Engine {
     }
     if (this.draw) {
       if (this.draw.aim) return; // the crosshair says where the corner goes
-      const gp = this.groundPoint(e);
-      this.draw.cursor = gp ? [gp.x, gp.z] : null;
+      const gp = this.groundPoint(e, this.draw.y);
+      this.draw.cursor = gp ? this.onEdge(gp.x, gp.z) : null;
       this.redrawPreview();
       this.tellDraw();
       return;
@@ -1242,6 +1295,7 @@ export class Engine {
       this.endCorner();
       this.controls.enabled = true;
       if (click && touch) { this.rebuild(); return; } // a tap on a corner is not a move
+      if (u.kind === 'ridge') { const s = this.design?.sheds.find((q) => q.id === u.id); if (s) this.events.onRidgeMove?.(u.id, u.index, this.ridgeAt(s.points, v.mesh.position.x, v.mesh.position.z)); return; }
       this.events.onVertexMove?.(u.kind, u.id, u.index, Math.round(v.mesh.position.x * 100) / 100, Math.round(v.mesh.position.z * 100) / 100);
       return;
     }
@@ -1260,11 +1314,11 @@ export class Engine {
     }
     if (this.draw) {
       if (!click || e.button !== 0) return;
-      const gp = this.groundPoint(e);
+      const gp = this.groundPoint(e, this.draw.y);
       if (!gp) return;
       if (this.draw.aim) { // the place that was tapped slides under the crosshair
         const c = this.draw.cursor;
-        if (c) this.glide = { x: gp.x - c[0], z: gp.z - c[1], from: performance.now(), done: 0 };
+        if (c) this.glide = { x: gp.x - this.controls.target.x, z: gp.z - this.controls.target.z, from: performance.now(), done: 0 };
       } else this.placeCorner(gp.x, gp.z);
       return;
     }

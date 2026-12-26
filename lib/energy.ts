@@ -4,7 +4,7 @@
 // Reflection: ASHRAE incidence modifier. Cell temperature: NOCT model.
 import type { Design, LossRow, LossSettings, ModuleSpec, MonthRow, Pt, Results, Shed, Weather } from './types';
 import { findModule } from './catalog';
-import { shedRoofY, shedUnder, shedNormal, shedTopY, pointInPoly, tipToRoof, blockSlots, blockYaw, designSignature, designTotals, rad, PANEL_THICK } from './geometry';
+import { partAt, roofParts, shedRoofY, shedUnder, shedNormal, shedTopY, pointInPoly, tipToRoof, blockSlots, blockYaw, designSignature, designTotals, rad, PANEL_THICK } from './geometry';
 import { MID_DAY, MONTHS, MONTH_DAYS, sunVector, sunsetHourAngle } from './sun';
 
 const HOURS = 16; // solar hours 4.5 .. 19.5
@@ -118,11 +118,17 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
     things.push(box);
   }
 
-  const buildings = (design.sheds || []).filter((q) => q.points.length >= 3 && q.height > 0).map((shed) => {
+  const buildings = (design.sheds || []).filter((q) => q.points.length >= 3 && q.height > 0).flatMap(roofParts).map((shed) => {
     const top = shedTopY(shed), xs = shed.points.map((p) => p[0]), zs = shed.points.map((p) => p[1]);
     return { shed, top, lo: [Math.min(...xs) - 1e-4, -1e6, Math.min(...zs) - 1e-4], hi: [Math.max(...xs) + 1e-4, top, Math.max(...zs) + 1e-4] };
   });
   const all = things.length ? spaceOf(things) : null;
+  // The buildings that can throw a shadow on a set: the other ones, and on a roof with a ridge its far side, but only for panels with a tilt
+  // of their own. Panels that lie on the roof never see the sun over a ridge while the sun is on their face.
+  const around = blocks.map(({ b }) => {
+    const shed = b.shedId ? design.sheds.find((q) => q.id === b.shedId) : null, far = shed && b.ownTilt && roofParts(shed).length > 1 ? partAt(shed, b.x, b.z).slopeAz : null;
+    return buildings.filter((q) => q.shed.id !== b.shedId || (far !== null && q.shed.slopeAz !== far));
+  });
 
   // ---------- shading: which panels are in shadow at each sample hour ----------
   const shadeFrac = blocks.map(() => Array.from({ length: 12 }, () => new Float32Array(HOURS)));
@@ -135,7 +141,7 @@ export function simulate(lat: number, design: Design, mods: ModuleSpec[], weathe
       if (s[1] < 0.05) continue;
       sunUp++;
       blocks.forEach((bl, bi) => {
-        const near = buildings.filter((q) => q.shed.id !== bl.b.shedId);
+        const near = around[bi];
         let shadedCount = 0;
         bl.panels.forEach((p, pi) => {
           const o = [p.box.c[0] + bl.n[0] * 0.05, p.box.c[1] + bl.n[1] * 0.05, p.box.c[2] + bl.n[2] * 0.05];

@@ -55,6 +55,7 @@ const SceneView = forwardRef<SceneHandle, Props>(function SceneView(p, ref) {
           onAzimuth: (d) => setAz(d),
           onImagery: (info) => setImagery(info),
           onVertexMove: (k, i, n, x, z) => events.current.onVertexMove?.(k, i, n, x, z),
+          onRidgeMove: (i, end, at) => events.current.onRidgeMove?.(i, end, at),
           onCorner: (sides) => events.current.onCorner?.(sides),
           onDraw: (info) => events.current.onDraw?.(info),
           onDrawDone: (k, pts) => events.current.onDrawDone?.(k, pts),

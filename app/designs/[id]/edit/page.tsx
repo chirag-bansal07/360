@@ -10,9 +10,9 @@ import { useDesign } from '@/lib/useDesign';
 import { api, fmt, fmt0, SHORT_MONTHS, newWindowId } from '@/lib/client';
 import { ELIGIBLE_CLEARANCE, findModule, findStructure, LEGS, newBlock, STRUCTURE_BRAND, STRUCTURES, structureOf, uid, usualStructure } from '@/lib/catalog';
 import { standHeights } from '@/lib/mount';
-import { blockSlots, boxPlan, designTotals, edgeLengths, insidePoint, polyArea, polyCentre, polyPerimeter, backLegFor, clearanceOf, legPlan, onLegs, shedAzimuth, southAzimuth, shedTopY, shedUnder } from '@/lib/geometry';
+import { blockSlots, boxPlan, nearOutline, designTotals, edgeLengths, insidePoint, polyArea, polyCentre, polyPerimeter, backLegFor, clearanceOf, cornerRidge, legPlan, onLegs, partAt, ridgeOf, roofParts, shedAzimuth, southAzimuth, shedTopY, shedUnder } from '@/lib/geometry';
 import { footprint, freeSpot, moveError, overlapError, separate, type Foot } from '@/lib/placement';
-import { arrange, copySheds, matchDirection, MAX_SHEDS, moveClash, movePicks, nextName, overlapsOf, rectPoints, rectSize, refit, removePicks, resizeRect, rotateShed, shedClash, shedRotation, shedsOverlap, type ArrangeOp, type CopyDir, type Pick } from '@/lib/sheds';
+import { arrange, copySheds, divideSets, freeSide, matchDirection, mirrorSet, RIDGE_TILT, withRidge, type RidgeHow, MAX_SHEDS, moveClash, movePicks, nextName, overlapsOf, rectPoints, rectSize, refit, removePicks, resizeRect, rotateShed, shedClash, shedRotation, shedsOverlap, type ArrangeOp, type CopyDir, type Pick } from '@/lib/sheds';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
 import type { Block, Design, Keepout, ModuleSpec, Obstruction, ObstructionType, Pt, Shed, StructureId, Walkway } from '@/lib/types';
 import type { DrawKind, Selection, Tool } from '@/lib/engine';
@@ -152,13 +152,28 @@ export default function Editor() {
   const patchSheds = (ids: string[], p: Partial<Shed>) => {
     const d = latest.current!;
     let next = refit({ ...d, sheds: d.sheds.map((s) => (ids.includes(s.id) ? { ...s, ...p } : s)) }, mods);
-    if ('tilt' in p || 'slopeAz' in p) {
-      const r = separate(d, next, mods, ids);
-      if (r.moved.length) next = refit(r.design, mods);
-      if (r.stuck.length) setNotice(`There is no clear place on the roof for “${r.stuck[0]}”, so it now lies over another item. Move it or make it smaller.`);
-      else if (r.moved.length) setNotice(`${r.moved.length === 1 ? `“${r.moved[0]}” was` : `${r.moved.length} panel sets were`} moved to a clear place, because the sets would have overlapped.`);
-    }
+    if ('tilt' in p || 'slopeAz' in p) next = clearRoofs(d, next, ids);
     apply(next, true, 'name' in p ? `name${ids[0]}` : '');
+  };
+  // roofs that slope another way now: panel sets that would lie over each other go to a clear place
+  const clearRoofs = (d: Design, next: Design, ids: string[]): Design => {
+    const r = separate(d, next, mods, ids);
+    if (r.stuck.length) setNotice(`There is no clear place on the roof for “${r.stuck[0]}”, so it now lies over another item. Move it or make it smaller.`);
+    else if (r.moved.length) setNotice(`${r.moved.length === 1 ? `“${r.moved[0]}” was` : `${r.moved.length} panel sets were`} moved to a clear place, because the sets would have overlapped.`);
+    return r.moved.length ? refit(r.design, mods) : next;
+  };
+  // Two slopes: a ridge line with both sides falling away from it. Panels that lay over the whole roof are divided between the sides.
+  const setRidge = (ids: string[], how: RidgeHow) => {
+    const d = latest.current!, sheds = d.sheds.map((s) => (ids.includes(s.id) ? withRidge(s, how) : s)), one = ids.length === 1 ? sheds.find((s) => s.id === ids[0]) : null;
+    if (how !== 'none' && one && !ridgeOf(one)) { setNotice('The ridge has to run from one side of the roof to another, with a part of the roof on both sides of it. Nothing was changed.'); return; }
+    let next = refit({ ...d, sheds }, mods);
+    for (const id of ids) next = divideSets(d, next, mods, id, uid);
+    const was = designTotals(d, mods).modules, now = designTotals(next, mods).modules, flat = d.sheds.some((s) => ids.includes(s.id) && !((s.tilt || 0) > 0));
+    if (how !== 'none') setNotice([
+      one ? (how === 'auto' && cornerRidge(one.points) ? 'Ridge taken from the corners of your outline.' : how === 'auto' ? 'Ridge set in the middle.' : 'The ridge is set.') : 'Every selected shed has a ridge now.',
+      flat ? `Both sides slope ${RIDGE_TILT}° (1 in 10, usual for sheds).` : '',
+      was === now ? '' : d.sheds.some((s) => ids.includes(s.id) && !ridgeOf(s)) ? `Panels divided over both sides: ${now}, before ${was}.` : `${now} panels have a place now, before ${was}.`].filter(Boolean).join(' '));
+    apply(clearRoofs(d, next, ids));
   };
   const patchShed = (sid: string, p: Partial<Shed>) => patchSheds([sid], p);
   // a new shape for sheds (size, turn): refused when it would put one over another shed
@@ -198,7 +213,7 @@ export default function Editor() {
   const centre = () => scene.current?.engine()?.viewCentre() || { x: 0, z: 0 };
 
   const roomForShed = () => { if ((latest.current?.sheds.length || 0) < MAX_SHEDS) return true; setNotice(`A design can hold at most ${MAX_SHEDS} sheds. Start a second design for the rest.`); return false; };
-  const startDraw = (kind: DrawKind, rect = false) => { if (kind === 'shed' && !roomForShed()) return; setTool('select'); setSel(null); setMulti([]); setNotice(''); setShedMenu(false); setShedForm(null); setSheet('closed'); if (touch) setView('2d'); setDrawRect(rect); setDraw(kind); };
+  const startDraw = (kind: DrawKind, rect = false) => { if (kind === 'shed' && !roomForShed()) return; setTool('select'); if (kind !== 'ridge') setSel(null); setMulti([]); setNotice(''); setShedMenu(false); setShedForm(null); setSheet('closed'); if (touch) setView('2d'); setDrawRect(rect); setDraw(kind); };
   const stopDraw = () => { setDraw(null); setDrawInfo(null); };
   // A shed from typed dimensions: a rectangle at the middle of the view, or beside the other sheds when that place is taken.
   const addShedBySize = () => {
@@ -239,13 +254,13 @@ export default function Editor() {
     const sid = shedId || (sel?.kind === 'shed' ? sel.id : selBlock?.shedId) || (d.sheds.length === 1 ? d.sheds[0].id : '');
     const shed = d.sheds.find((q) => q.id === sid);
     if (!shed) { setNotice(phone ? 'Tap the shed you want the panels on, then press “Add panels”.' : 'Click the shed you want the panels on, then press “Add panel set”.'); return; }
-    const b = makeSet(d, shed, legs);
+    const b = makeSet(d, freeSide(d, shed), legs), ridge = !!ridgeOf(shed);
     if (structureOf(b).legs && !legs) { setLegAsk(shed.id); return; } // the lengths of the legs come from the user
     setLegAsk('');
     const placed = settle(refit({ ...d, blocks: [...d.blocks, b] }, mods, shed.id), { kind: 'block', id: b.id });
     apply(refit(placed.design, mods, shed.id));
     setSel({ kind: 'block', id: b.id }); setTool('select'); setSheet('closed');
-    setNotice(placed.crowded ? CROWDED : phone ? 'Panel set added. Set its rows and columns below, then drag it into place.' : `Panel set added with ${b.rows} row${b.rows > 1 ? 's' : ''} × ${b.cols} column${b.cols > 1 ? 's' : ''}. Set rows, columns and gaps on the right, and drag it into place.`);
+    setNotice(placed.crowded ? CROWDED : phone ? `Panel set added${ridge ? ' on one side of the ridge' : ''}. Set its rows and columns below, then drag it into place.` : `Panel set added${ridge ? ' on one side of the ridge' : ''} with ${b.rows} row${b.rows > 1 ? 's' : ''} × ${b.cols} column${b.cols > 1 ? 's' : ''}. Set rows, columns and gaps on the right, and drag it into place.`);
   };
   const clearPanels = (shedId: string) => {
     const d = latest.current!;
@@ -254,12 +269,13 @@ export default function Editor() {
     setNotice('All panels removed from this shed. The outline is kept.');
   };
 
+  const roofFor = (d: Design, sid?: string) => { const s = d.sheds.find((q) => q.id === sid); return s && freeSide(d, s); }; // on a roof with a ridge: one side of it
   const addObstruction = (type: ObstructionType = 'custom') => {
     setObMenu(false);
     const d = latest.current!; const c = centre();
     // with a shed (or one of its panel sets) selected, the obstruction starts on that roof
     const sid = sel?.kind === 'shed' ? sel.id : sel?.kind === 'block' ? d.blocks.find((b) => b.id === sel.id)?.shedId : d.sheds.length === 1 ? d.sheds[0].id : '';
-    const on = d.sheds.find((q) => q.id === sid) || shedUnder(d, c.x, c.z);
+    const on = roofFor(d, sid) || shedUnder(d, c.x, c.z);
     const at = on ? insidePoint(on.points) : [c.x, c.z];
     const label = type === 'skylight' ? 'Skylight' : type === 'fan' ? 'Exhaust fan' : 'Obstruction';
     // skylight: a clear roof sheet 1 m wide and 3 m long, running down the slope; exhaust fan: 0.6 m across and 0.6 m tall
@@ -274,7 +290,7 @@ export default function Editor() {
     const d = latest.current!; const c = centre();
     // with a shed (or one of its panel sets) selected, the walkway starts on that roof, running along its long side
     const sid = sel?.kind === 'shed' ? sel.id : sel?.kind === 'block' ? d.blocks.find((b) => b.id === sel.id)?.shedId : d.sheds.length === 1 ? d.sheds[0].id : '';
-    const on = d.sheds.find((q) => q.id === sid) || shedUnder(d, c.x, c.z);
+    const on = roofFor(d, sid) || shedUnder(d, c.x, c.z);
     const at = on ? insidePoint(on.points) : [c.x, c.z];
     const w: Walkway = { id: uid(), name: nextName('Walkway', d.walkways), x: r2(at[0]), z: r2(at[1]), w: 0.31, l: 3.66, h: 1, rotation: on ? (shedAzimuth(on) + 90) % 180 : 90 };
     if (on) setNotice(`Walkway placed on the roof of ${on.name}. Drag it into place; it follows the roof tilt.`);
@@ -316,6 +332,14 @@ export default function Editor() {
       if (placed.crowded) setNotice(CROWDED);
       apply(placed.design); setSel({ kind: sel.kind, id: no.id });
     }
+  };
+  // the same panels on the other side of the ridge
+  const mirror = (bid: string) => {
+    const d = latest.current!, nb = mirrorSet(d, bid, uid); if (!nb) return;
+    const placed = settle(refit({ ...d, blocks: [...d.blocks, nb] }, mods, nb.shedId), { kind: 'block', id: nb.id }), next = refit(placed.design, mods, nb.shedId), n = (q: Design, id: string) => { const b = q.blocks.find((o) => o.id === id)!; return blockSlots(b, findModule(mods, b.moduleId), q).active.length; };
+    const a = n(next, bid), b = n(next, nb.id);
+    setNotice(placed.crowded ? CROWDED : b < a ? `Copied to the other side of the ridge, with ${b} of the ${a} panels: the rest have no place there.` : 'The same panels now also lie on the other side of the ridge.');
+    apply(next); setSel({ kind: 'block', id: nb.id });
   };
   const current = (): Pick[] => (sel ? [sel] : multi);
   const removeSelected = () => {
@@ -371,11 +395,21 @@ export default function Editor() {
       if (kind === 'shed') { const s = d.sheds.find((q) => q.id === sid); if (s) patchShed(sid, { points: move(s.points) }); }
       else { const k = d.keepouts.find((q) => q.id === sid); if (k) patchKeepout(sid, { points: move(k.points) }); }
     },
+    onRidgeMove: (sid: string, end: 0 | 1, at: number) => {
+      const s = latest.current!.sheds.find((q) => q.id === sid); if (!s?.ridge) return;
+      if (at !== s.ridge[end]) setRidge([sid], end ? [s.ridge[0], at] : [at, s.ridge[1]]);
+      if (latest.current!.sheds.find((q) => q.id === sid) === s) apply({ ...latest.current! }, false); // refused, or not moved: draw it where it is
+    },
     onDraw: (info: DrawInfo) => setDrawInfo(info),
     onCorner: (sides: [number, number] | null) => setCorner(sides),
     onDrawDone: (kind: DrawKind, points: Pt[]) => {
       const d = latest.current!;
       setDraw(null); setDrawInfo(null);
+      if (kind === 'ridge') {
+        const s = d.sheds.find((q) => q.id === selRef.current?.id);
+        if (s) setRidge([s.id], [nearOutline(s.points, points[0][0], points[0][1]), nearOutline(s.points, points[1][0], points[1][1])]);
+        return;
+      }
       if (polyArea(points) < 1) { setNotice(`That outline is too small. Zoom in and ${touch ? 'set' : 'click'} the corners again.`); return; }
       if (kind === 'shed') {
         const shed: Shed = { id: uid(), name: nextName('Shed', d.sheds), points, height: d.sheds[d.sheds.length - 1]?.height ?? 6, setback: d.sheds[d.sheds.length - 1]?.setback ?? 0.3 };
@@ -383,7 +417,7 @@ export default function Editor() {
         // the outline only: panels are added from the Panels section
         apply({ ...d, sheds: [...d.sheds, shed] }); setSel({ kind: 'shed', id: shed.id });
         if (touch) setTimeout(() => scene.current?.engine()?.fit(points), 60); // drawn zoomed in, one corner at a time: now show all of it
-        setNotice(over ? `This shed lies partly over “${over.name}”. Drag its corner dots, or move it, so that the roofs do not overlap.` : `Shed measured: ${fmt(polyArea(points))} m². No panels yet: press ${phone ? '“Add panels”.' : '“Add panel set” under 2 · Panels and enter rows and columns.'}`);
+        setNotice(over ? `This shed lies partly over “${over.name}”. Drag its corner dots, or move it, so that the roofs do not overlap.` : `Shed measured: ${fmt(polyArea(points))} m². ${cornerRidge(points) ? `The outline shows a ridge: for a roof with two slopes press “Two slopes” ${phone ? 'in Settings' : 'on the right'}. ` : ''}No panels yet: press ${phone ? '“Add panels”.' : '“Add panel set” under 2 · Panels and enter rows and columns.'}`);
       } else {
         const k: Keepout = { id: uid(), name: nextName('No-panel area', d.keepouts), points };
         const before = designTotals(d, mods).modules;
@@ -405,7 +439,7 @@ export default function Editor() {
       if (t && (['SELECT', 'TEXTAREA'].includes(t.tagName) || (t.tagName === 'INPUT' && !['checkbox', 'range'].includes((t as HTMLInputElement).type)))) return;
       if (confirmDel) return; // the question on the screen is answered first
       if (draw) {
-        if (e.key === 'Enter') { if (!scene.current?.engine()?.finishDraw()) setNotice(drawRect ? 'Click the far side of the rectangle to finish.' : 'Click at least 3 corners before finishing.'); }
+        if (e.key === 'Enter') { if (!scene.current?.engine()?.finishDraw()) setNotice(draw === 'ridge' ? 'Click where the ridge ends to finish.' : drawRect ? 'Click the far side of the rectangle to finish.' : 'Click at least 3 corners before finishing.'); }
         else if (e.key === 'Escape') stopDraw();
         else if (e.key === 'Backspace') { e.preventDefault(); scene.current?.engine()?.undoDrawPoint(); }
         return;
@@ -461,7 +495,8 @@ export default function Editor() {
   if (draw) {
     const pts = drawInfo?.points || [], cur = drawInfo?.cursor;
     const what = draw === 'shed' ? 'shed roof' : 'area where panels must not go';
-    if (drawRect) {
+    if (draw === 'ridge') hint = pts.length ? `Click where the ridge ends on the opposite side${cur ? ` · ridge ${fmt(Math.hypot(cur[0] - pts[0][0], cur[1] - pts[0][1]))} m` : ''} · Backspace undoes · Esc cancels` : 'Click where the ridge line starts on the edge of the roof. White dots mark the middle of each side · Esc cancels';
+    else if (drawRect) {
       const span = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (!pts.length) hint = `Rectangle: click one corner of the ${what}. Scroll to zoom in for accuracy · Esc cancels`;
       else if (pts.length === 1) hint = `Click the next corner along the same edge${cur ? ` · this side ${fmt(span(pts[0], cur))} m` : ''} · Backspace undoes · Esc cancels`;
@@ -477,6 +512,7 @@ export default function Editor() {
       hint = `${pts.length} corner${pts.length > 1 ? 's' : ''} · this side ${fmt(side)} m${area ? ` · area ${fmt(area)} m²` : ''} · ${pts.length >= 3 ? 'click the first corner or press Enter to finish' : 'keep clicking corners'} · Backspace undoes · Esc cancels`;
     }
   } else if (tool === 'panels') hint = 'Click a panel to remove it. Click a faded slot to put the panel back. Press Esc when done.';
+  else if (shed && ridgeOf(shed)) hint = `Drag the round orange handle to move the shed${shed.ridge!.some((r) => r % 1) ? ', a corner dot to reshape it, or a white dot to move the ridge' : ', or a corner dot to reshape it or move the ridge'}`;
   else if (shed && !design.blocks.some((b) => b.shedId === shed.id)) hint = 'Shed outline ready, no panels on it yet. Press “Add panel set”, then enter rows and columns.';
   else if (tool === 'area') hint = 'Drag a box around the sheds you want · click a shed to add or remove it · Esc when done';
   else if (shed || keep) hint = 'Drag the round orange handle to move it · drag the corner dots to adjust the outline · arrow keys move it 0.1 m (Shift = 1 m)';
@@ -493,6 +529,7 @@ export default function Editor() {
     else if (tool === 'panels') hint = phone ? '' : 'Tap a panel to remove it. Tap a faded slot to put the panel back.';
     else if (tool === 'area') hint = phone ? '' : 'Tap sheds or panel sets to pick them, or drag a box around them';
     else if (shed && !design.blocks.some((b) => b.shedId === shed.id)) hint = phone ? 'Press “Add panels” to put panels on this roof' : 'Press “Add panel set”, then enter rows and columns';
+    else if (shed && ridgeOf(shed)?.length && shed.ridge!.some((r) => r % 1)) hint = 'Drag the orange handle to move it, or a white dot to move the ridge';
     else if (shed || keep) hint = 'Drag the orange handle to move it, or a corner dot to reshape it';
     else if (picked) hint = `Drag the ${block ? 'set' : walk ? 'walkway' : 'item'} to move it`;
     else if (group) hint = groupSheds ? 'Drag an orange handle to move them together' : 'Drag one of them to move them together';
@@ -502,7 +539,7 @@ export default function Editor() {
 
   const saveState = status === 'conflict' ? 'Not saved: changed in another window' : status === 'saved' ? '✓ Saved' : status === 'saving' ? 'Saving…' : status === 'unsaved' ? 'Unsaved changes…' : <span title={saveErr}>Could not save. <button className="linkish" onClick={() => save(false)}>Retry</button></span>;
   const drawBar = draw && touch ? <DrawBar kind={draw} rect={drawRect} info={drawInfo} onCancel={stopDraw} onUndo={() => scene.current?.engine()?.undoDrawPoint()} onFinish={() => scene.current?.engine()?.finishDraw()}
-    onAdd={() => { if (scene.current?.engine()?.addCorner()) navigator.vibrate?.(12); else setNotice('Move the map a little first: this corner is already set.'); }} /> : null;
+    onAdd={() => { if (scene.current?.engine()?.addCorner()) navigator.vibrate?.(12); else setNotice(draw === 'ridge' ? 'Move the map to the opposite side of the roof first.' : 'Move the map a little first: this corner is already set.'); }} /> : null;
   const show3d = (v: '2d' | '3d') => { setView(v); if (v === '3d' && tool === 'area') setTool('select'); };
   const typeShed = () => { stopDraw(); setShedMenu(false); setSel(null); setMulti([]); setTool('select'); setShedForm({ l: 40, w: 20, rot: 0, h: 6 }); setSheet('half'); };
   const singles = () => { stopDraw(); setTool('panels'); setSel(null); setMulti([]); setSheet('closed'); };
@@ -637,13 +674,13 @@ export default function Editor() {
           </>
         )}
         {shed && <ShedPanel key={shed.id} s={shed} onSize={(l, w) => reshape({ ...latest.current!, sheds: latest.current!.sheds.map((q) => (q.id === shed.id ? { ...q, points: resizeRect(q, l, w) } : q)) }, [shed.id])} onTurn={(deg) => reshape(rotateShed(latest.current!, shed.id, deg), [shed.id])} onMoveBy={(dx, dz) => moveAll([{ kind: 'shed', id: shed.id }], dx, dz)} onCopy={(n, g, dir) => cloneSheds([shed.id], n, g, dir)} design={design} mods={mods} patch={(p) => patchShed(shed.id, p)} onDelete={() => setConfirmDel(true)}
-          onPanels={() => addPanels(shed.id)} onPick={(bid) => setSel({ kind: 'block', id: bid })} onClear={() => clearPanels(shed.id)} onKeepout={() => startDraw('keepout')} />}
+          onPanels={() => addPanels(shed.id)} onPick={(bid) => setSel({ kind: 'block', id: bid })} onClear={() => clearPanels(shed.id)} onKeepout={() => startDraw('keepout')} onRidge={(how) => setRidge([shed.id], how)} onDrawRidge={() => startDraw('ridge')} />}
         {keep && <KeepoutPanel key={keep.id} k={keep} patch={(p) => patchKeepout(keep.id, p)} onDelete={() => setConfirmDel(true)} />}
         {block && <BlockPanel key={block.id} homes={project.type === 'residential'} b={block} now={() => latest.current?.blocks.find((q) => q.id === block.id) || block} design={design} mods={mods} patch={(p) => patchBlock(block.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)}
-          onPanelsTool={singles} onShed={() => block.shedId && setSel({ kind: 'shed', id: block.shedId })} />}
+          onPanelsTool={singles} onMirror={() => mirror(block.id)} onShed={() => block.shedId && setSel({ kind: 'shed', id: block.shedId })} />}
         {(obst || walk) && <BoxPanel key={(obst || walk)!.id} o={(obst || walk)!} walkway={!!walk} roof={shedUnder(design, (obst || walk)!.x, (obst || walk)!.z)?.name || ''} patch={(p) => patchObj(obst ? 'obstructions' : 'walkways', (obst || walk)!.id, p)} onDuplicate={duplicate} onDelete={() => setConfirmDel(true)} />}
         {groupSheds && <ShedsPanel sheds={many.map((m) => design.sheds.find((q) => q.id === m.p.id)!)} design={design} mods={mods} gap={shedGap} onGap={setShedGap} onArrange={doArrange}
-          patch={(p) => patchSheds(many.map((m) => m.p.id), p)} onMatch={() => reshape(matchDirection(latest.current!, many.map((m) => m.p.id)), many.map((m) => m.p.id), `Turned to the direction of “${many[0].name}”.`)}
+          patch={(p) => patchSheds(many.map((m) => m.p.id), p)} onRidge={(how) => setRidge(many.map((m) => m.p.id), how)} onMatch={() => reshape(matchDirection(latest.current!, many.map((m) => m.p.id)), many.map((m) => m.p.id), `Turned to the direction of “${many[0].name}”.`)}
           onFirst={(sid) => setMulti((l) => [...l.filter((p) => p.id === sid), ...l.filter((p) => p.id !== sid)])} onDrop={(sid) => pickMany(multi.filter((p) => p.id !== sid))}
           onCopy={() => cloneSheds(many.map((m) => m.p.id))} onClear={() => setMulti([])} onDelete={() => setConfirmDel(true)} />}
         {group && !groupSheds && (
@@ -807,7 +844,7 @@ function Head({ name, onName, onDuplicate, onDelete }: { name: string; onName: (
 const COPY_DIRS: [CopyDir, string][] = [['right', '→ Right'], ['left', '← Left'], ['down', '↓ Below'], ['up', '↑ Above']];
 
 // The side panel while several sheds are selected.
-function ShedsPanel({ sheds, design, mods, gap, onGap, onArrange, patch, onMatch, onFirst, onDrop, onCopy, onClear, onDelete }: { sheds: Shed[]; design: Design; mods: ModuleSpec[]; gap: number; onGap: (v: number) => void; onArrange: (op: ArrangeOp) => void; patch: (p: Partial<Shed>) => void; onMatch: () => void; onFirst: (id: string) => void; onDrop: (id: string) => void; onCopy: () => void; onClear: () => void; onDelete: () => void }) {
+function ShedsPanel({ sheds, design, mods, gap, onGap, onArrange, patch, onRidge, onMatch, onFirst, onDrop, onCopy, onClear, onDelete }: { sheds: Shed[]; design: Design; mods: ModuleSpec[]; gap: number; onGap: (v: number) => void; onArrange: (op: ArrangeOp) => void; patch: (p: Partial<Shed>) => void; onRidge: (how: RidgeHow) => void; onMatch: () => void; onFirst: (id: string) => void; onDrop: (id: string) => void; onCopy: () => void; onClear: () => void; onDelete: () => void }) {
   const ids = new Set(sheds.map((s) => s.id)), t = designTotals({ ...design, blocks: design.blocks.filter((b) => b.shedId && ids.has(b.shedId)) }, mods);
   const alike = (f: (s: Shed) => number) => sheds.every((s) => f(s) === f(sheds[0]));
   const field = (label: string, note: string, f: (s: Shed) => number, max: number, step: number, unit: string, to: (v: number) => Partial<Shed>) => (
@@ -848,8 +885,9 @@ function ShedsPanel({ sheds, design, mods, gap, onGap, onArrange, patch, onMatch
       </div>
       <div className="ed-sec"><div className="t">Same for all selected</div>
         {field('Roof height', 'at the lowest edge', (s) => s.height, 80, 0.5, 'm', (v) => ({ height: v }))}
+        <RoofShape two={sheds.every((s) => ridgeOf(s)) ? true : sheds.some((s) => ridgeOf(s)) ? null : false} onRidge={onRidge} />
         {field('Roof tilt', '0 = flat roof', (s) => s.tilt || 0, 60, 0.5, '°', (v) => ({ tilt: v }))}
-        {sheds.some((s) => (s.tilt || 0) > 0) && field('Slopes down towards', '180° = south', (s) => s.slopeAz ?? 180, 360, 0.5, '°', (v) => ({ slopeAz: v % 360 }))}
+        {sheds.some((s) => (s.tilt || 0) > 0 && !ridgeOf(s)) && field('Slopes down towards', '180° = south', (s) => s.slopeAz ?? 180, 360, 0.5, '°', (v) => ({ slopeAz: v % 360 }))}
         {field('Edge margin', 'kept free along every edge', (s) => s.setback, 10, 0.05, 'm', (v) => ({ setback: v }))}
       </div>
       <button className="ebtn block" onClick={onCopy} title="Ctrl + D">⧉ Duplicate these sheds</button>
@@ -861,7 +899,20 @@ function ShedsPanel({ sheds, design, mods, gap, onGap, onArrange, patch, onMatch
   );
 }
 
-function ShedPanel({ s, design, mods, patch, onDelete, onPanels, onPick, onClear, onKeepout, onSize, onTurn, onMoveBy, onCopy }: { s: Shed; design: Design; mods: ModuleSpec[]; patch: (p: Partial<Shed>) => void; onDelete: () => void; onPanels: () => void; onPick: (id: string) => void; onClear: () => void; onKeepout: () => void; onSize: (l: number, w: number) => void; onTurn: (deg: number) => void; onMoveBy: (dx: number, dz: number) => void; onCopy: (n: number, gap: number, dir: CopyDir) => void }) {
+// One slope or two. Two slopes: a ridge line, with both sides falling away from it.
+function RoofShape({ two, onRidge }: { two: boolean | null; onRidge: (how: RidgeHow) => void }) {
+  return (
+    <div className="ef wide"><label>Roof shape</label>
+      <div className="eseg">
+        <button className={two === false ? 'on' : ''} onClick={() => { if (two !== false) onRidge('none'); }}>Flat or one slope</button>
+        <button className={two ? 'on' : ''} onClick={() => { if (!two) onRidge('auto'); }} title="A ridge line in the middle; both sides slope down from it">Two slopes</button>
+      </div>
+    </div>
+  );
+}
+const WAY = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'], wayOf = (az: number) => WAY[Math.round(az / 45) % 8];
+
+function ShedPanel({ s, design, mods, patch, onDelete, onPanels, onPick, onClear, onKeepout, onRidge, onDrawRidge, onSize, onTurn, onMoveBy, onCopy }: { s: Shed; design: Design; mods: ModuleSpec[]; patch: (p: Partial<Shed>) => void; onDelete: () => void; onPanels: () => void; onPick: (id: string) => void; onClear: () => void; onKeepout: () => void; onRidge: (how: RidgeHow) => void; onDrawRidge: () => void; onSize: (l: number, w: number) => void; onTurn: (deg: number) => void; onMoveBy: (dx: number, dz: number) => void; onCopy: (n: number, gap: number, dir: CopyDir) => void }) {
   const [copies, setCopies] = useState(1), [apart, setApart] = useState(3), [dir, setDir] = useState<CopyDir>('right');
   const size = rectSize(s), [px, pz] = polyCentre(s.points), turned = shedRotation(s), over = overlapsOf(design, s.id);
   const sets = design.blocks.filter((x) => x.shedId === s.id).map((b) => { const m = findModule(mods, b.moduleId); return { b, m, n: blockSlots(b, m, design).active.length }; });
@@ -869,7 +920,7 @@ function ShedPanel({ s, design, mods, patch, onDelete, onPanels, onPick, onClear
   const kwp = sets.reduce((t, x) => t + (x.n * x.m.watt) / 1000, 0);
   const cover = sets.reduce((t, x) => t + x.n * x.m.length * x.m.width, 0) * Math.cos(((s.tilt || 0) * Math.PI) / 180); // seen from above, as the roof area is
   const sides = edgeLengths(s.points);
-  const tilt = s.tilt || 0, az = s.slopeAz ?? shedAzimuth(s);
+  const tilt = s.tilt || 0, az = s.slopeAz ?? shedAzimuth(s), ridge = ridgeOf(s), parts = roofParts(s), fromCorners = cornerRidge(s.points), muted = { color: 'var(--ed-muted)', fontSize: 12 };
   return (
     <>
       <Head name={s.name} onName={(name) => patch({ name })} onDuplicate={() => onCopy(1, apart, dir)} onDelete={onDelete} />
@@ -883,8 +934,22 @@ function ShedPanel({ s, design, mods, patch, onDelete, onPanels, onPick, onClear
       </div>
       <div className="ed-sec"><div className="t">Shed</div>
         <div className="ef"><label>Roof height<small>{tilt > 0 ? 'at the lowest edge' : 'above ground'}</small></label><Num value={s.height} min={0} max={80} step={0.5} unit="m" onCommit={(v) => patch({ height: v })} /></div>
-        <div className="ef"><label>Roof tilt<small>0 = flat roof</small></label><Num value={tilt} min={0} max={60} step={0.5} unit="°" onCommit={(v) => patch({ tilt: v, slopeAz: s.slopeAz ?? shedAzimuth(s) })} /></div>
-        {tilt > 0 && (
+        <RoofShape two={!!ridge} onRidge={onRidge} />
+        <div className="ef"><label>Roof tilt<small>{ridge ? 'the same on both sides' : '0 = flat roof'}</small></label><Num value={tilt} min={0} max={60} step={0.5} unit="°" onCommit={(v) => patch({ tilt: v, slopeAz: s.slopeAz ?? shedAzimuth(s) })} /></div>
+        {ridge && (
+          <>
+            <div className="ef wide"><label>Ridge line</label><div className="eseg">
+              {fromCorners && <button className={s.ridge!.join() === fromCorners.join() ? 'on' : ''} onClick={() => onRidge('auto')} title="Joins the two corners under the ridge">From corners</button>}
+              <button className={s.ridge!.join() === withRidge(s, 'middle').ridge?.join() ? 'on' : ''} onClick={() => onRidge('middle')} title="Through the middle, along the long side">Middle</button>
+              <button className={s.ridge!.join() === withRidge(s, 'other').ridge?.join() ? 'on' : ''} onClick={() => onRidge('other')} title="Through the middle, the other way">Turn 90°</button>
+            </div></div>
+            <button className="ebtn block" style={{ marginBottom: 7 }} onClick={onDrawRidge}>✎ Draw the ridge line</button>
+            {parts.map((q, i) => <div className="kv" key={q.slopeAz}><span>Side {i + 1}, to the {wayOf(q.slopeAz!)}</span><b>{fmt(q.slopeAz!, 1)}° · {fmt(polyArea(q.points), 0)} m²</b></div>)}
+            <div className="kv"><span>Height of the ridge</span><b>{fmt(shedTopY(s))} m</b></div>
+            <div style={muted}>Panels lie on the side their set is on and face away from the ridge. The edge margin is kept free along the ridge too. To move the ridge, drag {s.ridge!.some((r) => r % 1) ? 'a white dot on the map' : 'the corner dots at its ends'}, or draw it again.</div>
+          </>
+        )}
+        {tilt > 0 && !ridge && (
           <>
             <div className="ef"><label>Roof slopes down towards<small>180° = south</small></label><Num value={az} min={0} max={360} step={0.5} unit="°" onCommit={(v) => patch({ slopeAz: v % 360 })} /></div>
             <div className="eseg" style={{ marginBottom: 7 }}>
@@ -896,7 +961,7 @@ function ShedPanel({ s, design, mods, patch, onDelete, onPanels, onPick, onClear
               <button onClick={() => patch({ slopeAz: (az + 180) % 360 })}>Flip</button>
             </div>
             <div className="kv"><span>Highest edge of the roof</span><b>{fmt(shedTopY(s))} m</b></div>
-            <div style={{ color: 'var(--ed-muted)', fontSize: 12 }}>Panels on this shed lie on the roof: they take this tilt and direction. For a roof with two slopes, draw one shed per slope.</div>
+            <div style={{ color: 'var(--ed-muted)', fontSize: 12 }}>Panels on this shed lie on the roof: they take this tilt and direction. For a roof with a ridge in the middle, press “Two slopes”.</div>
           </>
         )}
         <div className="ef"><label>Edge margin<small>kept free along every edge</small></label><Num value={s.setback} min={0} max={10} step={0.05} unit="m" onCommit={(v) => patch({ setback: v })} /></div>
@@ -976,9 +1041,9 @@ function LegSettings({ b, m, patch, top, now }: { b: Block; m: ModuleSpec; patch
   );
 }
 
-function BlockPanel({ homes, b, now, design, mods, patch, onDuplicate, onDelete, onPanelsTool, onShed }: { homes: boolean; b: Block; now: () => Block; design: Design; mods: ModuleSpec[]; patch: (p: Partial<Block>) => void; onDuplicate: () => void; onDelete: () => void; onPanelsTool: () => void; onShed: () => void }) {
+function BlockPanel({ homes, b, now, design, mods, patch, onDuplicate, onDelete, onPanelsTool, onMirror, onShed }: { homes: boolean; b: Block; now: () => Block; design: Design; mods: ModuleSpec[]; patch: (p: Partial<Block>) => void; onDuplicate: () => void; onDelete: () => void; onPanelsTool: () => void; onMirror: () => void; onShed: () => void }) {
   const m = findModule(mods, b.moduleId), S = blockSlots(b, m, design), L = S.L, n = S.active.length;
-  const shed = b.shedId ? design.sheds.find((s) => s.id === b.shedId) : null;
+  const whole = b.shedId ? design.sheds.find((s) => s.id === b.shedId) : null, shed = whole && partAt(whole, b.x, b.z), ridge = !!whole && !!ridgeOf(whole); // on a roof with a ridge: the side the set is on
   const removed = S.ghost.length;
   const sloped = !!shed && (shed.tilt || 0) > 0, onRoof = sloped && !b.ownTilt, slopeAz = shed?.slopeAz ?? 180;
   const st = structureOf(b);
@@ -1000,11 +1065,12 @@ function BlockPanel({ homes, b, now, design, mods, patch, onDuplicate, onDelete,
     <>
       <Head name={b.name} onName={(name) => patch({ name })} onDuplicate={onDuplicate} onDelete={onDelete} />
       {shed && <button className="ebtn block" style={{ marginTop: 6 }} onClick={onShed}>← Back to {shed.name} (outline, height, margin)</button>}
+      {ridge && <button className="ebtn primary block" style={{ marginTop: 6 }} onClick={onMirror} title="Adds a set with the same rows, columns and gaps, facing the other way">Copy to the other side of the ridge</button>}
       <div className="ed-sec"><div className="t">Summary</div>
         <div className="kv"><span>Modules</span><b>{n}</b></div>
         <div className="kv"><span>DC size</span><b>{fmt((n * m.watt) / 1000)} kWp</b></div>
         <div className="kv"><span>Set size on plan</span><b>{fmt(L.width)} × {fmt(L.depth)} m</b></div>
-        {shed && b.rows * b.cols - S.usable > 0 && <div className="ewarn">{b.rows * b.cols - S.usable} of {b.rows * b.cols} places fall outside the shed outline, in its edge margin or in a no-panel area, and are left empty. Reduce rows or columns, or drag the set.</div>}
+        {shed && b.rows * b.cols - S.usable > 0 && <div className="ewarn">{b.rows * b.cols - S.usable} of {b.rows * b.cols} places fall outside {ridge ? 'this side of the roof' : 'the shed outline'}, in its edge margin or in a no-panel area, and are left empty. Reduce rows or columns, or drag the set.</div>}
       </div>
       <div className="ed-sec"><div className="t">Panels</div>
         <div className="ef wide"><select className="eselect" value={m.id} onChange={(e) => patch({ moduleId: e.target.value })}>{mods.map((x) => <option key={x.id} value={x.id}>{x.name} ({x.length} × {x.width} m)</option>)}</select></div>

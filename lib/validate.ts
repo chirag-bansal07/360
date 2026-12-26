@@ -39,7 +39,8 @@ const points = (v: any): Pt[] => {
 const box = (o: any) => ({ x: num(o.x, -FAR, FAR), z: num(o.z, -FAR, FAR), w: num(o.w, 0.05, 1000), l: num(o.l, 0.05, 2000), h: num(o.h, 0, 300), rotation: num(o.rotation, -360, 360, 0) });
 
 export const LAYOUT = {
-  sheds: (v: any): Design['sheds'] => list(v, 'sheds', MAX_SHEDS, (s) => ({ id: id(s.id), name: text(s.name, 'Shed'), points: points(s.points), height: num(s.height, 0, 200), setback: num(s.setback, 0, 20, 0.3), ...(s.tilt === undefined ? {} : { tilt: num(s.tilt, 0, 60) }), ...(s.slopeAz === undefined ? {} : { slopeAz: num(s.slopeAz, 0, 360) }) })),
+  sheds: (v: any): Design['sheds'] => list(v, 'sheds', MAX_SHEDS, (s) => ({ id: id(s.id), name: text(s.name, 'Shed'), points: points(s.points), height: num(s.height, 0, 200), setback: num(s.setback, 0, 20, 0.3), ...(s.tilt === undefined ? {} : { tilt: num(s.tilt, 0, 60) }), ...(s.slopeAz === undefined ? {} : { slopeAz: num(s.slopeAz, 0, 360) }),
+    ...(Array.isArray(s.ridge) && s.ridge.length === 2 ? { ridge: s.ridge.map((r: any) => num(r, 0, s.points.length) % s.points.length) as [number, number] } : {}) })),
   keepouts: (v: any): Design['keepouts'] => list(v, 'no-panel areas', 1000, (k) => ({ id: id(k.id), name: text(k.name, 'No-panel area'), points: points(k.points) })),
   blocks: (v: any): Block[] => {
     const all = sets(v);

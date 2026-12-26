@@ -151,9 +151,91 @@ export function southAzimuth(shed: Shed): number {
   return [a, a + 90, a + 270].map((v) => Math.round((v % 360) * 100) / 100).sort((p, q) => Math.abs(p - 180) - Math.abs(q - 180))[0];
 }
 
-// Height of the shed roof above ground at a point. The roof is one flat plane:
+// ---------- a roof with two slopes ----------
+// A place on the outline is a number: 2 = corner 2 (counted from 0), 2.5 = halfway from corner 2 to the next one. So the ridge
+// keeps its place when the shed is moved, turned, resized or copied.
+export const outlineAt = (p: Pt[], at: number): Pt => { const n = p.length, i = Math.floor(at), t = at - i, a = p[i % n], b = p[(i + 1) % n]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]; };
+export function nearOutline(p: Pt[], x: number, z: number): number {
+  let best = 0, least = Infinity;
+  p.forEach((a, i) => {
+    const b = p[(i + 1) % p.length], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))), far = Math.hypot(x - a[0] - t * dx, z - a[1] - t * dz);
+    if (far < least - 1e-9) { least = far; best = (i + t) % p.length; }
+  });
+  return Math.round(best * 1e5) / 1e5 % p.length;
+}
+export type Line = [Pt, Pt];
+// How far a point lies beside a line: positive on its right-hand side on the map (looking from the first point to the second).
+export const beside = ([a, b]: Line, x: number, z: number) => ((b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0])) / (Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+// The outline with an extra point wherever it crosses the line, and only the part of it on one side of the line.
+function split(p: Pt[], line: Line, keep: (d: number) => boolean): Pt[] {
+  return p.flatMap((q, i) => {
+    const r = p[(i + 1) % p.length], d = beside(line, q[0], q[1]), e = beside(line, r[0], r[1]), out: Pt[] = keep(d) ? [q] : [];
+    if ((d > 1e-6 && e < -1e-6) || (d < -1e-6 && e > 1e-6)) out.push([q[0] + ((r[0] - q[0]) * d) / (d - e), q[1] + ((r[1] - q[1]) * d) / (d - e)]);
+    return out;
+  });
+}
+export const bendAt = (p: Pt[], line: Line | null) => (line ? split(p, line, () => true) : p);
+export const cutAt = (p: Pt[], line: Line, side: 1 | -1) => split(p, line, (d) => d * side > -1e-6);
+
+// The two sides of a roof with a ridge, each as a shed of its own with one slope: same id and name, its own outline, direction and
+// lowest height. Any other roof is its own only part. Everything that lies on a roof is worked out on one of these parts.
+export function roofParts(shed: Shed): Shed[] {
+  if (!shed.ridge) return [shed];
+  const { ridge, ...one } = shed, tilt = Math.min(60, shed.tilt || 0), line: Line = [outlineAt(shed.points, ridge[0]), outlineAt(shed.points, ridge[1])], [a, b] = line;
+  if (!(tilt > 0) || shed.points.length < 3 || Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.5) return [one];
+  const sides = ([1, -1] as const).map((s) => ({ s, points: cutAt(shed.points, line, s) }));
+  if (sides.some((q) => q.points.length < 3 || polyArea(q.points) < 0.5)) return [one];
+  const rise = sides.map((q) => Math.max(...q.points.map((p) => Math.abs(beside(line, p[0], p[1])))) * Math.tan(rad(tilt))), top = shed.height + Math.max(...rise);
+  return sides.map(({ s, points }, i) => {
+    const az = (Math.atan2(-(b[1] - a[1]) * s, -(b[0] - a[0]) * s) * 180) / Math.PI; // down from the ridge, at right angles to it
+    return { ...one, points, height: top - rise[i], slopeAz: (Math.round((((az % 360) + 360) % 360) * 100) / 100) % 360 };
+  });
+}
+export const ridgeOf = (shed: Shed): Line | null => (shed.ridge && roofParts(shed).length > 1 ? [outlineAt(shed.points, shed.ridge[0]), outlineAt(shed.points, shed.ridge[1])] : null);
+// The part of the roof a point lies on.
+export function partAt(shed: Shed, x: number, z: number): Shed {
+  const parts = roofParts(shed);
+  return parts.length < 2 ? parts[0] : parts[beside([outlineAt(shed.points, shed.ridge![0]), outlineAt(shed.points, shed.ridge![1])], x, z) >= 0 ? 0 : 1];
+}
+
+// Where a straight line meets the outline: the two outermost places.
+function across(p: Pt[], o: Pt, d: Pt): [number, number] | null {
+  const hits: { t: number; at: number }[] = [];
+  p.forEach((a, i) => {
+    const b = p[(i + 1) % p.length], ex = b[0] - a[0], ez = b[1] - a[1], det = d[0] * ez - d[1] * ex;
+    if (Math.abs(det) < 1e-9) return;
+    const t = ((a[0] - o[0]) * ez - (a[1] - o[1]) * ex) / det, u = ((a[0] - o[0]) * d[1] - (a[1] - o[1]) * d[0]) / det;
+    if (u >= -1e-9 && u <= 1 + 1e-9) hits.push({ t, at: Math.round((i + Math.max(0, Math.min(1, u))) * 1e5) / 1e5 % p.length });
+  });
+  hits.sort((q, r) => q.t - r.t);
+  return hits.length > 1 && hits[hits.length - 1].t - hits[0].t > 0.5 ? [hits[0].at, hits[hits.length - 1].at] : null;
+}
+// The ridge that is already in the outline: on a gable end the corner under the ridge lies on the straight line between the two eaves
+// corners. With two such corners (six in all) the ridge joins them; with one, it runs from there straight across. Null when there is none.
+export function cornerRidge(p: Pt[]): [number, number] | null {
+  const n = p.length; if (n < 5) return null;
+  const turn = (i: number) => { const a = p[(i + n - 1) % n], b = p[i], c = p[(i + 1) % n], u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]]; return Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])); };
+  const mid = p.map((_, i) => i).filter((i) => turn(i) < rad(20)), all = polyArea(p);
+  const evenness = (r: [number, number]) => { const line: Line = [outlineAt(p, r[0]), outlineAt(p, r[1])], half = polyArea(cutAt(p, line, 1)) / all; return pointInPoly((line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2, p) ? Math.min(half, 1 - half) : 0; };
+  const pairs = mid.flatMap((i, k) => mid.slice(k + 1).map((j): [number, number] => [i, j]));
+  if (mid.length === 1) { const i = mid[0], a = p[(i + n - 1) % n], c = p[(i + 1) % n], r = across(p, p[i], [-(c[1] - a[1]), c[0] - a[0]]); if (r) pairs.push(r); }
+  const best = pairs.map((r) => ({ r, e: evenness(r) })).sort((q, r) => r.e - q.e)[0];
+  return best && best.e > 0.25 ? best.r : null;
+}
+// A ridge through the middle of the roof, along its long side, or the other way.
+export function middleRidge(p: Pt[], other = false): [number, number] | null {
+  const e = edgeLengths(p);
+  if (p.length === 4) return e[1] + e[3] >= e[0] + e[2] !== other ? [0.5, 2.5] : [1.5, 3.5];
+  const i = e.indexOf(Math.max(...e)), a = p[i], b = p[(i + 1) % p.length], d: Pt = [b[0] - a[0], b[1] - a[1]];
+  let s = 0, x = 0, z = 0; // centre of the area
+  p.forEach((q, k) => { const r = p[(k + 1) % p.length], c = q[0] * r[1] - r[0] * q[1]; s += c; x += (q[0] + r[0]) * c; z += (q[1] + r[1]) * c; });
+  return across(p, [x / (3 * s), z / (3 * s)], other ? [-d[1], d[0]] : d);
+}
+
+// Height of the shed roof above ground at a point. Each part of the roof is one flat plane:
 // lowest at the edge it slopes down towards, rising by the tilt away from that edge.
-export function shedRoofY(shed: Shed, x: number, z: number): number {
+export function shedRoofY(whole: Shed, x: number, z: number): number {
+  const shed = whole.ridge ? partAt(whole, x, z) : whole;
   const t = rad(Math.max(0, Math.min(60, shed.tilt || 0)));
   if (!t) return shed.height;
   const a = rad(shed.slopeAz ?? 180), ux = -Math.sin(a), uz = Math.cos(a); // uphill direction on the plan
@@ -161,13 +243,13 @@ export function shedRoofY(shed: Shed, x: number, z: number): number {
   for (const [px, pz] of shed.points) min = Math.min(min, px * ux + pz * uz);
   return shed.height + Math.tan(t) * (x * ux + z * uz - min);
 }
-// The shed whose roof is under a point (the highest one if outlines overlap), or null on open ground.
+// The shed whose roof is under a point (the highest one if outlines overlap), or null on open ground. On a roof with a ridge: the side of it.
 export function shedUnder(d: { sheds?: Shed[] }, x: number, z: number): Shed | null {
   let best: Shed | null = null;
   for (const s of d.sheds || []) if (s.points.length >= 3 && pointInPoly(x, z, s.points) && (!best || shedRoofY(s, x, z) > shedRoofY(best, x, z))) best = s;
-  return best;
+  return best && partAt(best, x, z);
 }
-// Unit vector at right angles to the roof surface, pointing up.
+// Unit vector at right angles to the roof surface (of one part of a roof), pointing up.
 export function shedNormal(shed: Shed): [number, number, number] {
   const t = Math.tan(rad(Math.max(0, Math.min(60, shed.tilt || 0))));
   const a = rad(shed.slopeAz ?? 180), gx = -Math.sin(a) * t, gz = Math.cos(a) * t, len = Math.hypot(gx, 1, gz);
@@ -194,7 +276,7 @@ export function boxPlan(d: { sheds?: Shed[] }, o: { x: number; z: number; w: num
     return [o.x + v[0], o.z + v[2]] as Pt;
   });
 }
-export const shedTopY =(shed: Shed) => shed.points.reduce((h, [x, z]) => Math.max(h, shedRoofY(shed, x, z)), shed.height);
+export const shedTopY = (shed: Shed) => Math.max(shed.height, ...roofParts(shed).flatMap((q) => q.points.map(([x, z]) => shedRoofY(q, x, z))));
 
 // Rows, columns and centre that fill the shed (inside its edge margin) for the block's current settings.
 export function fitBlock(b: Block, shed: Shed, m: ModuleSpec): Pick<Block, 'rows' | 'cols' | 'x' | 'z' | 'mountHeight'> {
@@ -215,11 +297,12 @@ export function fitBlock(b: Block, shed: Shed, m: ModuleSpec): Pick<Block, 'rows
 }
 
 // Which slots really hold a panel. For a block tied to a shed, a slot counts only when the whole
-// panel lies inside the shed outline (minus the edge margin) and touches no no-panel area.
+// panel lies inside the shed outline (minus the edge margin) and touches no no-panel area. On a roof with a ridge the set
+// belongs to the side its middle is on, and the edge margin is kept along the ridge too.
 export function blockSlots(b: Block, m: ModuleSpec, d: { sheds?: Shed[]; keepouts?: Keepout[] }) {
   const L = blockLayout(b, m);
   const removed = new Set(b.removed);
-  const shed = b.shedId ? (d.sheds || []).find((s) => s.id === b.shedId) : null;
+  const whole = b.shedId ? (d.sheds || []).find((s) => s.id === b.shedId) : null, shed = whole && partAt(whole, b.x, b.z);
   const keepouts = d.keepouts || [];
   let usable = L.slots;
   if (shed || keepouts.length) {

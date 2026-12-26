@@ -2,7 +2,7 @@
 // Pure maths, no screen code. Model axes: x = east, y = up, z = south, in metres; the origin is the middle of the roof, on its surface.
 import type { Design, ModuleSpec, Pt, Shed } from './types';
 import { findModule } from './catalog';
-import { blockSlots, blockYaw, PANEL_THICK, shedRoofY } from './geometry';
+import { bendAt, blockSlots, blockYaw, PANEL_THICK, ridgeOf, shedRoofY } from './geometry';
 import { mountParts, type PartKind, type V3 } from './mount';
 
 export type ArBox = { kind: PartKind | 'panel'; turned?: boolean; at: V3; x: V3; y: V3; z: V3 }; // turned = the panel lies on its long side
@@ -38,7 +38,7 @@ export function arModel(d: Design, mods: ModuleSpec[], roofId: string): ArModel 
     if (boxes.length > AR_MAX_BOXES) big = true;
   }
   if (big) boxes.length = 0;
-  const edge = shed.points.map(([x, z]): V3 => [x - cx, shedRoofY(shed, x, z) - base, z - cz]);
+  const edge = bendAt(shed.points, ridgeOf(shed)).map(([x, z]): V3 => [x - cx, shedRoofY(shed, x, z) - base, z - cz]);
   return { roof: { id: shed.id, name: shed.name, flat: !((shed.tilt || 0) > 0) }, edge, boxes, panels, kwp, big, radius: Math.max(...edge.map((p) => Math.hypot(p[0], p[2]))) };
 }
 

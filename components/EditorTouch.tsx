@@ -166,7 +166,11 @@ export function DrawBar({ kind, rect, info, onAdd, onUndo, onFinish, onCancel }:
   const pts = info?.points || [], cur = info?.cursor || null, n = pts.length, what = kind === 'shed' ? 'roof' : 'area';
   const span = (a: Pt, b: Pt) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   let size = '', text: string, add = 'Add corner';
-  if (rect) {
+  if (kind === 'ridge') {
+    if (n && cur && span(pts[0], cur) > 0.5) size = `Ridge ${fmt(span(pts[0], cur))} m`;
+    text = n ? 'Now move to the opposite side of the roof' : 'Move the map until the crosshair is where the ridge starts on the edge of the roof';
+    add = n ? 'Set the end' : 'Set the start';
+  } else if (rect) {
     if (!n) { text = `Move the map until the crosshair is on one corner of the ${what}`; add = 'Set first corner'; }
     else if (n === 1) { size = cur ? `${fmt(span(pts[0], cur))} m` : ''; text = 'Move along the edge to the next corner'; add = 'Set second corner'; }
     else {
@@ -185,7 +189,7 @@ export function DrawBar({ kind, rect, info, onAdd, onUndo, onFinish, onCancel }:
       <div className="m-draw-btns">
         <button className="ebtn" onClick={onCancel}>Cancel</button>
         <button className="ebtn" onClick={onUndo} disabled={!n}>Undo</button>
-        {!rect && n >= 3 && !info?.closing && <button className="ebtn" onClick={onFinish}>Finish</button>}
+        {!rect && kind !== 'ridge' && n >= 3 && !info?.closing && <button className="ebtn" onClick={onFinish}>Finish</button>}
         <button className="ebtn primary" onClick={onAdd}>{add}</button>
       </div>
     </div>

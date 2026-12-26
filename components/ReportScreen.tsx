@@ -5,7 +5,7 @@ import ShareDialog from '@/components/ShareDialog';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import { useDesign } from '@/lib/useDesign';
 import { api, fmt, fmt0, fmtDateTime, SHORT_MONTHS } from '@/lib/client';
-import { blockSlots, designTotals, polyArea, shedAzimuth, shedTopY } from '@/lib/geometry';
+import { blockSlots, designTotals, polyArea, ridgeOf, roofParts, shedAzimuth, shedTopY } from '@/lib/geometry';
 import { rectSize } from '@/lib/sheds';
 import { findModule, STRUCTURE_BRAND, structureOf } from '@/lib/catalog';
 import { clockToSolar, dayOfYear, sunVector } from '@/lib/sun';
@@ -202,7 +202,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
             <p className="lead">The {sheds.length} sheds of this plant and what is installed on each roof.</p>
             <table className="rp-table">
               <thead><tr><th>Shed</th><th>Size<small>m</small></th><th>Roof area<small>m² on plan</small></th><th>Height<small>m, low to high edge</small></th><th>Roof slope<small>down towards</small></th><th>Modules</th><th>Capacity<small>kWp</small></th><th>Covered<small>% of roof</small></th></tr></thead>
-              <tbody>{sheds.slice(k * PER, (k + 1) * PER).map((x) => <tr key={x.q.id}><td>{x.q.name}</td><td>{x.size ? `${fmt(x.size.length, 1)} × ${fmt(x.size.width, 1)}` : `${x.q.points.length} corners`}</td><td>{fmt(x.area, 0)}</td><td>{fmt(x.q.height, 1)}{x.q.tilt ? ` to ${fmt(shedTopY(x.q), 1)}` : ''}</td><td>{x.q.tilt ? `${fmt(x.q.tilt, 1)}° ${compass(x.q.slopeAz ?? shedAzimuth(x.q))}` : 'Flat'}</td><td>{fmt0(x.modules)}</td><td className="key">{fmt(x.kwp)}</td><td>{fmt(x.cover, 0)}</td></tr>)}</tbody>
+              <tbody>{sheds.slice(k * PER, (k + 1) * PER).map((x) => <tr key={x.q.id}><td>{x.q.name}</td><td>{x.size ? `${fmt(x.size.length, 1)} × ${fmt(x.size.width, 1)}` : `${x.q.points.length} corners`}</td><td>{fmt(x.area, 0)}</td><td>{fmt(x.q.height, 1)}{x.q.tilt ? ` to ${fmt(shedTopY(x.q), 1)}` : ''}</td><td>{ridgeOf(x.q) ? `${fmt(x.q.tilt!, 1)}° ${roofParts(x.q).map((p) => compass(p.slopeAz!)).join(' and ')}` : x.q.tilt ? `${fmt(x.q.tilt, 1)}° ${compass(x.q.slopeAz ?? shedAzimuth(x.q))}` : 'Flat'}</td><td>{fmt0(x.modules)}</td><td className="key">{fmt(x.kwp)}</td><td>{fmt(x.cover, 0)}</td></tr>)}</tbody>
               {k === extra - 1 && <tfoot><tr><td>All sheds</td><td /><td>{fmt(t.shedArea, 0)}</td><td /><td /><td>{fmt0(sheds.reduce((a, x) => a + x.modules, 0))}</td><td>{fmt(sheds.reduce((a, x) => a + x.kwp, 0))}</td><td /></tr></tfoot>}
             </table>
           </>))}
