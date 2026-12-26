@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { Logo } from '@/components/Logo';
 import { forgetAll } from '@/lib/client';
 
 // Accounts are made by the owner of the app, so there is only signing in here.
@@ -28,7 +29,7 @@ export default function LoginPage() {
     <div className="login">
       <form onSubmit={submit} className="card login-card">
         <div className="card-body">
-          <div className="brand"><span className="brand-mark" /><span>SunCraft<small>3D</small></span></div>
+          <div className="brand"><Logo /></div>
           <h1>Sign in</h1>
           <p className="muted lead">Use the login and password you were given for SunCraft3D.</p>
           {error && <div className="error" role="alert" style={{ marginBottom: 12 }}>{error}</div>}

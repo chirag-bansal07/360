@@ -35,9 +35,9 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   border-right: 1px solid var(--hair); display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; z-index: 5;
 }
 .brand { display: flex; align-items: center; gap: .625rem; padding: 1.375rem 1.25rem 1.125rem; font-weight: 600; font-size: 1.1875rem; letter-spacing: -.015em; }
-.brand-mark { width: 1.75rem; height: 1.75rem; border-radius: 50%; background: conic-gradient(from 210deg, var(--sun), #ffd166, var(--sun)); display: grid; place-items: center; box-shadow: 0 1px 3px rgba(240, 140, 0, .45); flex: none; }
-.brand-mark::after { content: ''; width: .6875rem; height: .6875rem; border-radius: 50%; background: var(--ink); }
-.brand small { font-weight: 600; font-size: 1em; color: var(--sun-d); }
+/* the logo of SunCraft3D: the picture is as high as the font size, the name follows it (the same proportions as on the website) */
+.logo { display: inline-flex; align-items: center; gap: .16em; font-size: 2.375rem; line-height: 1; color: #17212a; flex: none; vertical-align: middle; }
+.logo > img { width: 1em; height: 1em; max-width: none; object-fit: contain; display: block; } .logo > svg { height: .43em; width: auto; display: block; }
 .brand-logo { max-height: 2.75rem; max-width: 100%; object-fit: contain; object-position: left center; display: block; }
 .top-logo { height: 1.75rem; max-width: 7.5rem; object-fit: contain; display: block; flex: none; }
 .ed-top .top-logo { background: #fff; border-radius: 6px; padding: 2px 5px; }
@@ -292,22 +292,22 @@ label.small { display: block; margin-bottom: .25rem; }
 .rp .lead { color: #5b6573; margin: 2mm 0 7mm; max-width: 150mm; }
 .rp .accent { color: var(--teal); }
 .rp-head { position: absolute; left: 16mm; right: 16mm; top: 8mm; height: 16mm; display: flex; align-items: center; justify-content: space-between; gap: 8mm; border-bottom: .5mm solid var(--ink); padding-bottom: 3mm; }
-.rp-head img { height: 12mm; max-width: 60mm; object-fit: contain; object-position: left center; display: block; }
+.rp-head > img { height: 12mm; max-width: 60mm; object-fit: contain; object-position: left center; display: block; }
+.rp-head .logo { font-size: 12mm; } .rp-cover-top .logo { font-size: 20mm; }
 .rp-head .who { display: flex; align-items: center; gap: 3mm; font-weight: 700; font-size: 12pt; color: var(--ink); }
 .rp-head .ctx { text-align: right; font-size: 8.5pt; line-height: 1.35; color: #6b7a90; }
 .rp-head .ctx b { display: block; color: var(--ink); font-size: 9.5pt; }
-.rp .mark { width: 8mm; height: 8mm; border-radius: 50%; background: var(--sun); display: grid; place-items: center; flex: none; }
-.rp .mark::after { content: ''; width: 3mm; height: 3mm; border-radius: 50%; background: var(--ink); }
-.rp-foot { position: absolute; left: 16mm; right: 16mm; bottom: 8mm; border-top: 1px solid #d9dee5; padding-top: 2.5mm; display: flex; justify-content: space-between; gap: 6mm; font-size: 8pt; color: #6b7a90; }
+.rp-foot { position: absolute; left: 16mm; right: 16mm; bottom: 7mm; border-top: 1px solid #d9dee5; padding-top: 2mm; display: flex; align-items: center; gap: 6mm; font-size: 8pt; line-height: 1.4; color: #6b7a90; }
+.rp-foot .by { display: flex; align-items: center; gap: 2mm; flex: none; } .rp-foot .logo { font-size: 7mm; } .rp-foot .txt { flex: 1; min-width: 0; text-align: right; overflow-wrap: anywhere; } .rp-foot .pg { flex: none; }
 
 /* cover */
 .rp.cover { padding-top: 14mm; }
 .rp-cover-top { display: flex; align-items: center; justify-content: space-between; gap: 10mm; height: 24mm; margin-bottom: 9mm; }
-.rp-cover-top img { max-height: 24mm; max-width: 95mm; object-fit: contain; object-position: left center; display: block; }
+.rp-cover-top > img { max-height: 24mm; max-width: 95mm; object-fit: contain; object-position: left center; display: block; }
 .rp-cover-top .who { display: flex; align-items: center; gap: 4mm; font-size: 20pt; font-weight: 700; color: var(--ink); }
 .rp-cover-top .tag { text-align: right; font-size: 9pt; letter-spacing: .12em; text-transform: uppercase; color: #6b7a90; line-height: 1.5; }
 .rp-cover-top .tag b { display: block; color: var(--sun-d); }
-.rp.cover h1 { margin: 0; font-size: 27pt; font-weight: 800; line-height: 1.1; letter-spacing: -.015em; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rp.cover h1 { margin: 0 0 -.14em; padding-bottom: .14em; font-size: 27pt; font-weight: 800; line-height: 1.1; letter-spacing: -.015em; color: var(--ink); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rp-addr { color: #5b6573; margin: 2mm 0 6mm; font-size: 11pt; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rp-hero { background: #f2f4f7; border-radius: 3mm; padding: 4mm; display: grid; place-items: center; }
 .rp-hero img, .rp-hero > div { width: 124mm; height: 124mm; max-height: none; object-fit: cover; border-radius: 2mm; display: block; }
@@ -405,6 +405,7 @@ label.small { display: block; margin-bottom: .25rem; }
 .login-card { width: 100%; max-width: 25rem; margin: 0; border-radius: 22px; box-shadow: var(--shadow-2); animation: sheet-in .4s var(--ease) both; }
 .login-card .card-body { padding: 2rem 1.75rem 1.5rem; }
 .login-card .brand { padding: 0; margin-bottom: 1.5rem; }
+.login-card .logo { font-size: 3.25rem; margin-left: -.25rem; }
 .login-card h1 { font-size: 1.75rem; font-weight: 700; line-height: 1.14; letter-spacing: -.022em; margin-bottom: .375rem; }
 .login-card .lead { margin: 0 0 1.25rem; }
 .login-card .btn.primary { padding: .6875rem 1rem; font-size: 1rem; }
@@ -615,7 +616,8 @@ label.small { display: block; margin-bottom: .25rem; }
 .sld { display: grid; grid-template-columns: minmax(0, 1fr) 23rem; gap: 1.25rem; padding: 1.25rem; background: #e8e8ed; min-height: calc(100vh - 3.5rem); align-items: start; }
 .sld-main { display: grid; gap: 1rem; min-width: 0; position: sticky; top: 4.5rem; }
 .sld-scroll { overflow-x: auto; box-shadow: 0 2px 6px rgba(0, 0, 0, .08), 0 12px 32px rgba(0, 0, 0, .12); background: #fff; }
-.sld-sheet { display: block; width: 100%; height: auto; }
+.sld-sheet { display: block; width: 100%; height: auto; } .sld-scroll.large .sld-sheet { width: 110rem; }
+.sld-size { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: -.375rem; } .sld-size .btn { background: #fff; }
 .sld-warn { background: #fff3dc; color: #5c3600; border-radius: 10px; padding: .75rem 1rem; } .sld-warn ul { margin: .25rem 0 0; padding-left: 1.125rem; } .sld-warn li { margin: .1875rem 0; }
 .sld-side { display: grid; gap: .75rem; min-width: 0; }
 .sld-part { margin: 0; } .sld-part > div { padding: .875rem 1rem; } .sld-part p { margin: .25rem 0 .75rem; }
@@ -627,4 +629,4 @@ label.small { display: block; margin-bottom: .25rem; }
 .sld-ok { display: flex; gap: .625rem; align-items: flex-start; cursor: pointer; } .sld-ok input { width: 1.25rem; height: 1.25rem; margin: .125rem 0 0; flex: none; accent-color: var(--sun); }
 .sld-hint { color: #7a4200; font-size: .8125rem; } .sld-foot { margin: 0 .25rem; }
 @media (max-width: 1000px) { .sld { grid-template-columns: minmax(0, 1fr); padding: .75rem; } .sld-main { position: static; } }
-@media (max-width: 700px) { .sld-scroll .sld-sheet { width: 60rem; } .sld-part .input, .sld-part .select { min-height: 2.5rem; } }
+@media (max-width: 700px) { .sld-scroll:not(.large) .sld-sheet { width: 60rem; } .sld-part .input, .sld-part .select { min-height: 2.5rem; } }

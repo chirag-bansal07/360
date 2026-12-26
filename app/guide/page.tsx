@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { CSSProperties, ReactNode } from 'react';
+import { Logo } from '@/components/Logo';
 import marksJson from '@/lib/guideMarks.json';
 import { CHAPTERS, EDITION, SECTIONS, type Part } from '@/lib/guideContent';
 import './guide.css';
@@ -76,7 +77,7 @@ export default function GuidePage() {
       </div>
       <header className="g-cover">
         <div className="g-title">
-          <div className="g-brand"><span className="brand-mark" />SunCraft3D</div>
+          <div className="g-brand"><Logo /></div>
           <h1>User Guide</h1>
           <p>Plan solar plants on one shed or many, estimate what they generate, and deliver a report under your own name.</p>
           <div className="g-edition">{EDITION.number}<span>{EDITION.date}</span></div>

@@ -420,7 +420,7 @@ export const SECTIONS: Section[] = [
         { t: 'Recalculate', d: 'Use this when the note says the layout has changed.' },
         { t: 'Share', d: 'Makes a link to this report.' },
         { t: 'Download PDF', d: 'Saves the report as a file. It is also kept in the list on the project page.' },
-        { t: 'Your logo', d: 'On the cover and at the top of every page.' },
+        { t: 'Your logo', d: 'On the cover and at the top of every page. Your company name stands at the bottom right, and “Designed by SunCraft3D” at the bottom left.' },
       ] },
       { kind: 'shot', id: 'schedule', tall: 70, caption: 'The shed schedule: one line for every shed', notes: [] },
       { kind: 'list', items: [
@@ -447,7 +447,7 @@ export const SECTIONS: Section[] = [
         'Press **Download PDF**. The file is saved directly, without a print window.',
       ] },
       { kind: 'shot', id: 'sld', caption: 'The single line diagram', notes: [
-        { t: 'Drawing', d: 'It changes at once with every value. Panels and inverters always come from the design.' },
+        { t: 'Drawing', d: 'It changes at once with every value. Panels and inverters always come from the design. **Zoom in** makes it larger on the screen.' },
         { t: 'Data sheet check', d: 'The tick goes away by itself when a value, the panel or the inverter changes.' },
         { t: 'Names on the drawing', d: 'Shown in the title block and next to the grid. Your company and logo come from **Settings**.' },
         { t: 'Download PDF', d: 'Saves the drawing. On a phone, **Share** sends the file straight to WhatsApp or email.' },
@@ -459,7 +459,7 @@ export const SECTIONS: Section[] = [
         '**Fuses and breakers**: from the current, with a reserve of 25 % or more. MCB up to 63 A, MCCB up to 800 A, ACB above that.',
         '**Cables**: from the breaker size, with less than 2 % voltage drop on the DC side and on the AC side.',
       ] },
-      { kind: 'text', text: 'Large plants get a second sheet that lists the strings of every inverter. The values you checked are offered again in your next design with the same panel or inverter.' },
+      { kind: 'text', text: 'A plant with one inverter usually fits on one sheet. Larger plants get a set: sheet 1 is the diagram, sheet 2 has the cables, the strings, the data and the notes, and more sheets list every string when there are many. The values you checked are offered again in your next design with the same panel or inverter.' },
       { kind: 'important', title: 'An engineer has to check and sign it', text: 'The drawing is a complete first version for planning and for your application. A licensed electrical engineer has to check the sizes, the earthing and the rules of your DISCOM before it is used.' },
     ],
   },

@@ -53,6 +53,7 @@ export default function SldScreen({ id }: { id: string }) {
   const [inp, setInp] = useState<SldInput | null>(null);
   const [status, setStatus] = useState<'saved' | 'saving' | 'error'>('saved');
   const [fault, setFault] = useState(''), [busy, setBusy] = useState(false), [canShare, setCanShare] = useState(false);
+  const [large, setLarge] = useState(false);
   const today = useRef(new Date().toISOString());
   useEffect(() => { api(`/api/designs/${id}/sld`).then(setStart).catch((e) => setFault(e.message)); }, [id]);
   useEffect(() => { if (design && !inp) setInp(design.sld || {}); }, [design, inp]);
@@ -111,7 +112,8 @@ export default function SldScreen({ id }: { id: string }) {
         <div className="sld-main">
           {fault && <div className="error" role="alert">{fault}</div>}
           {plan?.warnings.length ? <div className="note sld-warn" role="status"><b>Please check</b><ul>{plan.warnings.map((w) => <li key={w}>{w}</li>)}</ul></div> : null}
-          {sheets ? sheets.map((s, i) => <div className="sld-scroll" key={i}><Drawing sheet={s} logo={settings.company.logo} name={i ? `List of strings, sheet ${i + 1}` : 'Single line diagram'} /></div>) : (
+          {sheets && <div className="sld-size"><span className="muted small">{sheets.length === 1 ? '1 sheet' : `${sheets.length} sheets`}, A3 landscape</span><button className="btn sm" aria-pressed={large} onClick={() => setLarge(!large)}>{large ? 'Fit to screen' : 'Zoom in'}</button></div>}
+          {sheets ? sheets.map((s, i) => <div className={`sld-scroll${large ? ' large' : ''}`} key={i}><Drawing sheet={s} logo={settings.company.logo} name={i ? `${i === 1 ? 'Schedules and data' : 'List of strings'}, sheet ${i + 1}` : 'Single line diagram'} /></div>) : (
             <div className="card"><div className="card-body empty">
               <h3>{t.modules === 0 ? 'This design has no panels yet' : 'No inverter is set'}</h3>
               <p>{t.modules === 0 ? 'Add panels in the editor first. The diagram is made from them.' : 'Give the size and quantity of the inverters in the editor, in the summary on the right.'}</p>

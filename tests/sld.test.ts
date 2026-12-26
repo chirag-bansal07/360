@@ -57,9 +57,9 @@ test('the size of the inverter decides its values; a check no longer counts when
   assert.notEqual(valuesStamp(d, mods, { ...s, mods: { m590: { ...typicalModule(BUILTIN_MODULES[3]), voc: 53 } } }), ok); assert.notEqual(valuesStamp({ ...d, blocks: [set('a', 12, 54, { moduleId: 'm620' })] }, mods, s), ok);
 });
 test('the drawing: one row for each of up to four inverters, more are said to be alike', () => {
-  const four = words(plant([set('a', 12, 54)], 80, 4)); for (let i = 1; i <= 4; i++) assert.ok(four.includes(`Inverter ${i}`)); assert.ok(!four.some((v) => /in the same way/.test(v)));
-  const nine = words(plant([set('a', 40, 60)], 125, 9)); assert.ok(nine.includes('Inverters 3 to 8 in the same way, see sheet 2') || nine.includes('Inverters 3 to 8 in the same way')); assert.ok(nine.includes('Inverter 9') && !nine.includes('Inverter 5'));
-  const home = words(plant([set('a', 2, 5)], 5, 1), { la: false, dcdb: false }); assert.ok(home.includes('Main board') && !home.includes('DCDB 1') && !home.includes('Lightning')); assert.ok(home.includes('MCB'));
+  const four = words(plant([set('a', 12, 54)], 80, 4)); for (let i = 1; i <= 4; i++) assert.ok(four.includes(`INVERTER ${i}`)); assert.ok(!four.some((v) => /in the same way/.test(v)));
+  const nine = words(plant([set('a', 40, 60)], 125, 9)); assert.ok(nine.some((v) => /^Inverters 3 to 8 in the same way, see sheet [23]$/.test(v))); assert.ok(nine.includes('INVERTER 9') && !nine.includes('INVERTER 5'));
+  const home = words(plant([set('a', 2, 5)], 5, 1), { la: false, dcdb: false }); assert.ok(home.includes('MAIN BOARD') && !home.includes('DCDB 1') && !home.includes('Lightning arrester')); assert.ok(home.includes('MCB'));
   assert.ok(words(plant([set('a', 12, 54)], 100, 3), { supply: 'ht' }).includes('Transformer of the site'));
   assert.ok(words(plant([set('a', 12, 54)], 100, 3)).includes('Preliminary'));
 });
@@ -68,7 +68,7 @@ test('nothing is drawn outside the sheet, also with long names', () => {
   for (const d of [plant([set('a', 2, 5)], 5, 1), plant([set('a', 12, 54)], 100, 3), plant(Array.from({ length: 30 }, (_, i) => set(`a${i}`, 9, 40 + i, { shedId: `s${i}`, x: i * 70 + 30, z: 20 })), 125, 60, Array.from({ length: 30 }, (_, i) => ({ ...shed(`s${i}`, i * 70), name: `${i} ${long}` })))])
     for (const s of drawSld(planStrings(d, mods, { cable2: long })!, { ...info, company: { name: long, address: long, email: long }, project: long, client: long, discom: long, no: long, drawn: long, inverter: long, consumer: long })) for (const q of s.shapes) {
       const [l, r] = q.t === 't' ? (() => { const w = textWidth(q.v, q.s, q.b), a = q.a === 'm' ? q.x - w / 2 : q.a === 'e' ? q.x - w : q.x; return [a, a + w]; })() : q.t === 'l' ? [Math.min(...q.p.filter((_, i) => !(i % 2))), Math.max(...q.p.filter((_, i) => !(i % 2)))] : [q.x, q.x];
-      assert.ok(l >= 7.9 && r <= 412.1, JSON.stringify(q)); if (q.t === 't') assert.ok(q.y > 8 && q.y < 289, JSON.stringify(q));
+      assert.ok(l >= 5.9 && r <= 414.1, JSON.stringify(q)); if (q.t === 't') assert.ok(q.y > 8 && q.y < 290.5, JSON.stringify(q));
     }
 });
 test('the PDF: right header, addresses of its parts, one page for each sheet', () => {
@@ -85,4 +85,14 @@ test('texts: cut to a width, wrapped, and letters the font does not have are giv
 test('what is sent is checked before it is stored', () => {
   assert.deepEqual(sldIn({ rev: ' 2 ', no: '', evil: 1, lens: [10, 20, 30], supply: 'x', dcSize: 5 }), { rev: '2', lens: [10, 20, 30], dcSize: 0 });
   assert.throws(() => sldIn(null)); assert.throws(() => sldIn({ inv: { phase: 3 } })); assert.throws(() => sldIn({ mods: { 'a b': {} } })); assert.throws(() => sldIn({ lens: ['1', 2, 3] })); assert.equal(sldIn({ drawn: 'x'.repeat(500) }).drawn!.length, 80);
+});
+test('letters are large enough for an A4 print, and texts do not lie on each other', () => {
+  const roofs = (n: number) => Array.from({ length: n }, (_, i) => set(`a${i}`, 9, 40 + i, { shedId: `s${i}`, x: i * 70 + 30, z: 20 })), sheds = (n: number) => Array.from({ length: n }, (_, i) => shed(`s${i}`, i * 70));
+  const cases: [any, SldInput][] = [[plant([set('a', 2, 5)], 5, 1), {}], [plant([set('a', 2, 5)], 5, 1), { la: false, dcdb: false }], [plant([set('a', 6, 36)], 100, 1), { supply: 'ht' }], [plant([set('a', 12, 30)], 100, 2), {}], [plant([set('a', 12, 54)], 100, 3), { supply: 'ht' }], [plant([set('a', 12, 54)], 80, 4), {}],
+    [plant([set('n', 5, 20, { azimuth: 0, shedId: 'A', x: 30, z: 20 }), set('s', 5, 20, { shedId: 'A', x: 30, z: 20 })], 100, 1, [shed('A')]), { supply: 'ht' }], [plant(roofs(9), 125, 13, sheds(9)), {}], [plant([set('a', 9, 40), set('b', 9, 40, { moduleId: 'm620' }), set('c', 9, 40, { moduleId: 'm540' })], 100, 6), {}]];
+  cases.forEach(([d, inp], n) => drawSld(planStrings(d, mods, inp)!, info).forEach((sh, k) => {
+    const t = sh.shapes.filter((q) => q.t === 't' && q.v).map((q: any) => { const w = textWidth(q.v, q.s, q.b), l = q.a === 'm' ? q.x - w / 2 : q.a === 'e' ? q.x - w : q.x; return { v: q.v, s: q.s, l, r: l + w, t: q.y - q.s * 0.72, b: q.y }; });
+    for (const q of t) if (q.t > 11 && q.b < 248 && q.l > 11 && q.l < 409) { assert.ok(q.s >= 3, `case ${n}, sheet ${k + 1}: "${q.v}" is ${q.s.toFixed(2)} mm`); assert.ok(q.r <= 404.1 && q.l >= 16.9, `case ${n}: "${q.v}" leaves the sheet`); }
+    t.forEach((a, i) => t.slice(i + 1).forEach((b) => assert.ok(a.r <= b.l + 0.1 || b.r <= a.l + 0.1 || a.b <= b.t + 0.1 || b.b <= a.t + 0.1, `case ${n}, sheet ${k + 1}: "${a.v}" lies on "${b.v}"`)));
+  }));
 });

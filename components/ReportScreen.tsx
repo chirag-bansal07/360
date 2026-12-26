@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from 'next/link';
 import ShareDialog from '@/components/ShareDialog';
+import { Logo } from '@/components/Logo';
 import SceneView, { SceneHandle } from '@/components/SceneView';
 import { useDesign } from '@/lib/useDesign';
 import { api, fmt, fmt0, fmtDateTime, SHORT_MONTHS } from '@/lib/client';
@@ -71,13 +72,17 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
     return { q, modules, area, size, kwp: sets.reduce((a, x) => a + (x.n * x.m.watt) / 1000, 0), cover: (sets.reduce((a, x) => a + x.n * x.m.length * x.m.width * Math.cos(((q.tilt || 0) * Math.PI) / 180), 0) / Math.max(area, 0.01)) * 100 };
   }) : [];
   const extra = Math.ceil(sheds.length / PER), PAGES = 6 + extra;
-  const Brand = () => (co.logo ? <img src={co.logo} alt={co.name} /> : <span className="who"><span className="mark" />{co.name}</span>);
+  const Brand = () => (co.logo ? <img src={co.logo} alt={co.name} /> : co.name === 'SunCraft3D' ? <Logo /> : <span className="who">{co.name}</span>);
+  // bottom left of every page: who made the program the report comes from. The company of the report stands at the top, and on the right down here.
+  const foot = (n: number, text: ReactNode) => (
+    <footer className="rp-foot"><span className="by">Designed by <Logo /></span><span className="txt">{text}</span><span className="pg">Page {n} of {PAGES}</span></footer>
+  );
   // one A4 portrait page: logo header, body, numbered footer
   const page = (n: number, title: string, body: ReactNode) => (
     <section className="rp" key={n}>
       <header className="rp-head"><Brand /><div className="ctx"><b>{project.name}</b>{title}</div></header>
       {body}
-      <footer className="rp-foot"><span>{co.name} · Generated on {fmtDateTime(now)}</span><span>Page {n} of {PAGES}</span></footer>
+      {foot(n, <>{co.name} · Generated on {fmtDateTime(now)}</>)}
     </section>
   );
   const Img = ({ src }: { src?: string }) => (src ? <img src={src} alt="" /> : <div style={{ aspectRatio: '1', background: '#dfe5ea', display: 'grid', placeItems: 'center', color: '#6b7a90', borderRadius: '2mm' }}>Drawing…</div>);
@@ -145,7 +150,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
           {/* 1 cover */}
           <section className="rp cover">
             <div className="rp-cover-top">
-              {co.logo ? <img src={co.logo} alt={co.name} /> : <span className="who"><span className="mark" />{co.name}</span>}
+              <Brand />
               <div className="tag"><b>Solar plant layout report</b>{fmtDateTime(now).split(' | ')[0]}</div>
             </div>
             <h1>{project.name}</h1>
@@ -163,7 +168,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
               <div><span>Prepared by</span><b>{co.name}</b></div>
               <div><span>Design</span><b>{design.name}</b></div>
             </div>
-            <footer className="rp-foot"><span>{co.name}{co.email ? ` · ${co.email}` : ''}{co.phone ? ` · ${co.phone}` : ''}{co.address ? <br /> : null}{co.address}</span><span>Page 1 of {PAGES}</span></footer>
+            {foot(1, <>{co.name}{co.email ? ` · ${co.email}` : ''}{co.phone ? ` · ${co.phone}` : ''}{co.address ? <br /> : null}{co.address}</>)}
           </section>
 
           {/* 2 summary */}
@@ -281,7 +286,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
             {lossHead('kWh')}
             {elRows.map((l, i) => lossRow(l, i, maxE, 'var(--teal)'))}
             <div className="rp-contact">
-              {co.logo ? <img src={co.logo} alt="" /> : <span className="mark" />}
+              {co.logo && <img src={co.logo} alt="" />}
               <div><b>{co.name}</b><p>Questions about this report? {[co.email, co.phone, co.address].filter(Boolean).join(' · ') || 'Contact us.'}</p>
                 {!share && !co.email && !co.phone && <p className="no-print small">Add your email and phone in Settings.</p>}</div>
             </div>

@@ -7,7 +7,7 @@
 
 .guide .g-cover { background: #1d1d1f; color: #fff; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .guide .g-title { padding: clamp(2rem, 5vw, 4.5rem); display: flex; flex-direction: column; justify-content: center; }
-.guide .g-brand { display: flex; align-items: center; gap: .6rem; font-weight: 600; font-size: 1.125rem; }
+.guide .g-brand .logo { font-size: 3.25rem; color: #fff; } .guide .g-cover .g-brand .logo > img { width: 1em; height: 1em; min-height: 0; object-fit: contain; }
 .guide .g-cover h1 { color: #fff; font-size: clamp(2.5rem, 6vw, 4.25rem); line-height: 1.05; letter-spacing: -.03em; margin: 2rem 0 1rem; }
 .guide .g-title > p { font-size: 1.1875rem; line-height: 1.5; color: #d6d6db; max-width: 30rem; margin: 0; }
 .guide .g-edition { margin-top: 2.25rem; font-weight: 600; } .guide .g-edition span { color: #b3b3ba; font-weight: 400; margin-left: .75rem; }
