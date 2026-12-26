@@ -67,7 +67,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
   // several sheds: one more page (or two) with a row for each
   const PER = 26, sheds = design.sheds.length > 1 ? design.sheds.map((q) => {
     const sets = design.blocks.filter((b) => b.shedId === q.id).map((b) => { const m = findModule(mods, b.moduleId); return { m, n: blockSlots(b, m, design).active.length }; });
-    const modules = sets.reduce((a, x) => a + x.n, 0), area = polyArea(q.points), size = rectSize(q);
+    const modules = sets.reduce((a, x) => a + x.n, 0), area = polyArea(q.points), size = rectSize(q) || rectSize({ points: q.points.filter((_, i) => !q.ridge?.includes(i)) }); // the two ends of a ridge are no real corners
     return { q, modules, area, size, kwp: sets.reduce((a, x) => a + (x.n * x.m.watt) / 1000, 0), cover: (sets.reduce((a, x) => a + x.n * x.m.length * x.m.width * Math.cos(((q.tilt || 0) * Math.PI) / 180), 0) / Math.max(area, 0.01)) * 100 };
   }) : [];
   const extra = Math.ceil(sheds.length / PER), PAGES = 6 + extra;
@@ -117,6 +117,7 @@ export default function ReportScreen({ id, share }: { id?: string; share?: strin
         {!share && <Link className="btn sm" href={`/designs/${id}`} aria-label="Back to the design summary">←<span className="wide-only"> Design summary</span></Link>}
         <b>{project.name} · {design.name}</b>
         <span className="grow" />
+        {!share && t.modules > 0 && <Link className="btn sm" href={`/designs/${id}/sld`} title="Single line diagram as a PDF">SLD<span className="wide-only"> (PDF)</span></Link>}
         {!share && r && <button className="btn sm" disabled={calcBusy} onClick={() => calculate()}>{calcBusy ? 'Calculating…' : 'Recalculate'}</button>}
         {!share && r && <button className="btn sm" disabled={stale} title={stale ? 'Press Recalculate first: something changed after the last calculation' : 'Get a link to this report'} onClick={() => save().then((t) => setLink(`${window.location.origin}/report/${t}`)).catch((e) => setSaveErr(e.message))}>Share</button>}
         <button className="btn primary" disabled={!r || !pics || stale} title={stale ? 'Press Recalculate first: something changed after the last calculation' : undefined} onClick={() => { if (!share) save().catch(() => {}); window.print(); }}>⬇ <span className="wide-only">Download </span>PDF</button>

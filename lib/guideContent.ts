@@ -22,7 +22,7 @@ export const CHAPTERS: { title: string; ids: string[] }[] = [
   { title: 'Getting started', ids: ['start', 'signin', 'company', 'dashboard'] },
   { title: 'Designing the plant', ids: ['create', 'editor', 'sheds', 'several', 'keepout', 'panels', 'extras', 'phone', 'saving'] },
   { title: 'Checking the result', ids: ['sun', 'generation', 'view', 'ar'] },
-  { title: 'Reports and sharing', ids: ['check', 'report', 'share'] },
+  { title: 'Reports and sharing', ids: ['check', 'report', 'sld', 'share'] },
   { title: 'Reference', ids: ['settings', 'accuracy', 'privacy', 'keys', 'glossary', 'faq'] },
 ];
 
@@ -159,12 +159,21 @@ export const SECTIONS: Section[] = [
       { kind: 'shot', id: 'shed', side: true, caption: 'Details of a selected shed', notes: [
         { t: 'Name', d: 'Give each shed the name used on site. It appears in the report.' },
         { t: 'Roof height and tilt', d: 'Height is measured at the lowest edge. Tilt 0 is a flat roof.' },
+        { t: 'Roof shape', d: '**Two slopes** gives the shed a ridge line. See below.' },
         { t: 'Edge margin', d: 'The strip along every edge that stays free of panels.' },
         { t: 'Size and position', d: 'For a rectangle, type the exact length and width. **Rotation** turns the shed clockwise, with everything on it.' },
         { t: 'Make copies', d: 'Repeats the shed. See the next section.' },
         { t: 'Panel sets', d: 'Lists the sets on this shed, and adds a new one.' },
       ] },
-      { kind: 'important', title: 'A roof with two slopes is two sheds', text: 'Each shed has one flat roof plane. For a gable roof, draw one shed for each slope, touching at the ridge, and make them slope in opposite directions.' },
+      { kind: 'head', text: 'A roof with two slopes' },
+      { kind: 'text', text: 'Draw the whole shed as one outline, select it and press **Two slopes** under **Roof shape**. A dashed line shows the ridge. Both sides slope down from it with the same tilt, and the panels are divided over the two sides.' },
+      { kind: 'list', items: [
+        'If you clicked **six corners**, with one at each end of the ridge, the ridge is taken from those two corners.',
+        'If the shed has **four corners**, the ridge runs through the middle, along the longer side. **Turn 90°** makes it run the other way.',
+        'To put it elsewhere, press **Draw the ridge line** and click its two ends on opposite sides of the outline, or drag a white dot at the end of the ridge.',
+        'New panels go on one side at a time. **Copy to the other side of the ridge**, in the settings of a panel set, repeats the set there.',
+      ] },
+      { kind: 'tip', title: 'All sheds at once', text: 'Select several sheds and press **Two slopes** under **Same for all**. Every shed gets its own ridge.' },
     ],
   },
   {
@@ -189,7 +198,7 @@ export const SECTIONS: Section[] = [
         { t: 'Spacing', d: 'Type a gap, then press **Place side by side** or **Place one behind the other**. A gap of 0 makes the walls touch.' },
         { t: 'Equal gaps', d: 'For three or more sheds. The two outermost stay, and the others are spread evenly between them.' },
         { t: 'Turn to match the first shed', d: 'Gives every shed the same direction as the first one.' },
-        { t: 'Same for all', d: 'Sets one roof height, tilt, slope direction or edge margin on all selected sheds.' },
+        { t: 'Same for all', d: 'Sets one roof height, roof shape, tilt, slope direction or edge margin on all selected sheds.' },
         { t: 'Duplicate and delete', d: 'Works on all selected sheds, with everything on them.' },
       ] },
       { kind: 'steps', items: [
@@ -427,6 +436,34 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    id: 'sld', title: 'The single line diagram (SLD)', lead: 'The electrical drawing of the plant on A3, made from your finished design: strings, inverters, breakers, cables, meters and earthing.',
+    parts: [
+      { kind: 'steps', items: [
+        'Finish the layout, and set the size and quantity of the inverters in the editor.',
+        'Open **Single line diagram (PDF)** on the design page, or **SLD** in the editor.',
+        'Take the **panel** and **inverter** values from their data sheets and type them in. The values you start with are typical ones.',
+        'Tick **The panel and inverter values below match the data sheets**. The drawing then says **For approval** instead of **Preliminary**.',
+        'Fill in the DISCOM, the consumer number and the sanctioned load, and the cable lengths under **Site and connection**.',
+        'Press **Download PDF**. The file is saved directly, without a print window.',
+      ] },
+      { kind: 'shot', id: 'sld', caption: 'The single line diagram', notes: [
+        { t: 'Drawing', d: 'It changes at once with every value. Panels and inverters always come from the design.' },
+        { t: 'Data sheet check', d: 'The tick goes away by itself when a value, the panel or the inverter changes.' },
+        { t: 'Names on the drawing', d: 'Shown in the title block and next to the grid. Your company and logo come from **Settings**.' },
+        { t: 'Download PDF', d: 'Saves the drawing. On a phone, **Share** sends the file straight to WhatsApp or email.' },
+      ] },
+      { kind: 'head', text: 'What is calculated' },
+      { kind: 'list', items: [
+        '**Strings**: as few as possible, as long as the inverter allows on a cold morning. Panels on different roof sides never share a string.',
+        '**Inverters**: the strings are divided evenly. A warning appears when an inverter has too few inputs, or a string cannot be made.',
+        '**Fuses and breakers**: from the current, with a reserve of 25 % or more. MCB up to 63 A, MCCB up to 800 A, ACB above that.',
+        '**Cables**: from the breaker size, with less than 2 % voltage drop on the DC side and on the AC side.',
+      ] },
+      { kind: 'text', text: 'Large plants get a second sheet that lists the strings of every inverter. The values you checked are offered again in your next design with the same panel or inverter.' },
+      { kind: 'important', title: 'An engineer has to check and sign it', text: 'The drawing is a complete first version for planning and for your application. A licensed electrical engineer has to check the sizes, the earthing and the rules of your DISCOM before it is used.' },
+    ],
+  },
+  {
     id: 'share', title: 'Sharing with your customer', lead: 'Send a link. Your customer does not need an account.',
     parts: [
       { kind: 'shot', id: 'share', tall: 62, caption: 'Sharing the 3D model', notes: [
@@ -518,7 +555,10 @@ export const SECTIONS: Section[] = [
         ['Module', 'One solar panel.'],
         ['Obstruction', 'Anything on or near the roof that blocks panels or throws a shadow.'],
         ['Panel set', 'A block of panels in rows and columns, placed and moved as one.'],
+        ['Ridge', 'The highest line of a roof, where its two slopes meet.'],
+        ['Single line diagram (SLD)', 'A drawing that shows how panels, inverters, breakers, meters and the grid are connected.'],
         ['Solar access', 'How much of the time a panel is free of shadow.'],
+        ['String', 'Panels wired one after the other. Their voltages add up.'],
         ['Tilt', 'The slope of a roof or panel, in degrees from level.'],
         ['Unit', 'One kilowatt-hour (kWh) of electricity.'],
       ] },

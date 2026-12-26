@@ -19,6 +19,7 @@ export const POST = guard(async function POST(req: Request, ctx: { params: Promi
     if (!src) return fail('Design to copy was not found.', 404);
     const now = new Date().toISOString();
     design = { ...JSON.parse(JSON.stringify(src)), id: uid(), name: given || `${src.name.slice(0, 110)} (copy)`, createdAt: now, updatedAt: now };
+    if (design.sld) design.sld = { ...design.sld, no: '', rev: '' }; // a copy gets a drawing number of its own
   }
   project.designs.push(design);
   return json({ design: { ...design, thumb: '' } });

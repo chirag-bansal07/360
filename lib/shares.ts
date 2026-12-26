@@ -42,7 +42,7 @@ function publicCopy(project: Project | Omit<Project, 'designs'>, design: Design,
   const { designs, weather, phone, email, ...p } = project as Project;
   if (!p.imagery && designs) p.imagery = pictureFor({ imagery: undefined, designs });
   return {
-    design: { ...design, thumb: undefined } as Design,
+    design: { ...design, thumb: undefined, sld: undefined } as Design,
     project: { ...p, clientName: withClient ? p.clientName : '', phone: '', email: '', weather: null } as Omit<Project, 'designs'>,
     settings: { company: settings.company, customModules: settings.customModules, losses: settings.losses, googleMapsKey: '' } as Settings,
   };

@@ -610,3 +610,21 @@ label.small { display: block; margin-bottom: .25rem; }
 @keyframes arv-gone { to { opacity: 0; } }
 @media (orientation: landscape) and (max-height: 500px) { .arv-low { align-self: flex-end; width: 24rem; max-width: 55vw; border-radius: 20px 0 0 0; } .arv-plan { width: 6.5rem; height: 6.5rem; } }
 @media (min-width: 821px) { .arp-plan { max-height: 20rem; } }
+
+/* ---------- single line diagram ---------- */
+.sld { display: grid; grid-template-columns: minmax(0, 1fr) 23rem; gap: 1.25rem; padding: 1.25rem; background: #e8e8ed; min-height: calc(100vh - 3.5rem); align-items: start; }
+.sld-main { display: grid; gap: 1rem; min-width: 0; position: sticky; top: 4.5rem; }
+.sld-scroll { overflow-x: auto; box-shadow: 0 2px 6px rgba(0, 0, 0, .08), 0 12px 32px rgba(0, 0, 0, .12); background: #fff; }
+.sld-sheet { display: block; width: 100%; height: auto; }
+.sld-warn { background: #fff3dc; color: #5c3600; border-radius: 10px; padding: .75rem 1rem; } .sld-warn ul { margin: .25rem 0 0; padding-left: 1.125rem; } .sld-warn li { margin: .1875rem 0; }
+.sld-side { display: grid; gap: .75rem; min-width: 0; }
+.sld-part { margin: 0; } .sld-part > div { padding: .875rem 1rem; } .sld-part p { margin: .25rem 0 .75rem; }
+.sld-part summary { padding: .8125rem 1rem; font-weight: 600; cursor: pointer; } .sld-part[open] > summary { border-bottom: 1px solid var(--hair); }
+.sld-part .field { grid-template-columns: minmax(0, 1fr) 9.5rem !important; margin-bottom: .5rem; } .sld-part .field > span { font-weight: 500; } .sld-part small { display: block; font-weight: 400; color: var(--muted); font-size: .75rem; line-height: 1.35; }
+.sld-part .wrap { position: relative; } .sld-part .wrap em { position: absolute; right: .625rem; top: 50%; transform: translateY(-50%); font-style: normal; font-size: .75rem; color: var(--muted); pointer-events: none; }
+.sld-part .input, .sld-part .select { padding: .4375rem .625rem; } .sld-part .input.unit { padding-right: 1.75rem; } .sld-part .input.bad { border-color: #d70015; }
+.sld-part .input[type=number]::-webkit-inner-spin-button { display: none; } .sld-part .input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+.sld-ok { display: flex; gap: .625rem; align-items: flex-start; cursor: pointer; } .sld-ok input { width: 1.25rem; height: 1.25rem; margin: .125rem 0 0; flex: none; accent-color: var(--sun); }
+.sld-hint { color: #7a4200; font-size: .8125rem; } .sld-foot { margin: 0 .25rem; }
+@media (max-width: 1000px) { .sld { grid-template-columns: minmax(0, 1fr); padding: .75rem; } .sld-main { position: static; } }
+@media (max-width: 700px) { .sld-scroll .sld-sheet { width: 60rem; } .sld-part .input, .sld-part .select { min-height: 2.5rem; } }

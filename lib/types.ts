@@ -76,6 +76,7 @@ export type Design = {
   savedBy?: string; // the browser window that saved last: tells a second window's change apart from one's own
   defaultModuleId: string;
   inverter: { name: string; kw: number; qty: number };
+  sld?: import('./sld').SldInput; // what was filled in for the single line diagram; never part of a shared link
   structureName: string;
   defaultStructure?: StructureId; // structure given to new panel sets
   sheds: Shed[];

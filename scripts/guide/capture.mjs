@@ -242,7 +242,7 @@ for (const did of [mapId, tryId]) {
   }
   if (want('shed')) {
     await P.click(-45, 10); await tall(1500);
-    await shot('shed', [page.locator('.ed-side input').first(), [page.locator('.ed-side .ef', { hasText: 'Roof height' }), page.locator('.ed-side .ef', { hasText: 'Roof tilt' })], page.locator('.ed-side .ef', { hasText: 'Edge margin' }), [sec('Size and position'), 'tr'], [sec('Make copies'), 'tr'], [sec('Panel sets on this shed'), 'tr']], await sideTrim());
+    await shot('shed', [page.locator('.ed-side input').first(), [page.locator('.ed-side .ef', { hasText: 'Roof height' }), page.locator('.ed-side .ef', { hasText: 'Roof tilt' })], [page.locator('.ed-side').getByRole('button', { name: 'Two slopes' }), 'tr'], page.locator('.ed-side .ef', { hasText: 'Edge margin' }), [sec('Size and position'), 'tr'], [sec('Make copies'), 'tr'], [sec('Panel sets on this shed'), 'tr']], await sideTrim());
     await normal(); await page.keyboard.press('Escape');
   }
   if (want('draw') || want('measure')) {
@@ -297,6 +297,10 @@ if (want('view') || want('access')) {
   await shot('view', [{ x: c.x + c.width * 0.08, y: c.y + c.height * 0.3, w: c.width * 0.84, h: c.height * 0.42 }, page.locator('.viewer-top .seg'), vs.nth(0).locator('.switch'), [vs.nth(1), 'l'], [vs.nth(2), 'l']]);
   if (want('access')) { await page.locator('.switch', { hasText: 'Solar access map' }).locator('input').check(); await wait(1200); await shot('access', [], page.locator('.ed-canvas')); }
   await normal();
+}
+if (want('sld')) {
+  await page.goto(`${BASE}/designs/${mapId}/sld`); await page.locator('.sld-sheet').first().waitFor(); await wait(600);
+  await shot('sld', [[page.locator('.sld-scroll').first(), 'tl'], [page.locator('.sld-ok'), 'l'], [page.locator('.sld-part', { hasText: 'Names on the drawing' }), 'tr'], [btn(/Download PDF/), 'b']]);
 }
 if (want('report') || want('schedule')) {
   await page.goto(`${BASE}/designs/${mapId}/report`); await page.waitForFunction(() => [...document.querySelectorAll('button')].some((b) => /Download PDF/.test(b.textContent) && !b.disabled), null, { timeout: 180000 }); await wait(800);

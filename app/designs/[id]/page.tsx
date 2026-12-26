@@ -21,6 +21,7 @@ export default function DesignSummary() {
           <Link className="btn dark phone-only" href={`/designs/${id}/edit`}>Edit design</Link>
           <Link className="btn" href={`/designs/${id}/view`}>3D view ↗</Link>
           {project.type === 'residential' && t.modules > 0 && <Link className="btn" href={`/designs/${id}/ar`}>See it on the roof (AR)</Link>}
+          {t.modules > 0 && <Link className="btn" href={`/designs/${id}/sld`}>Single line diagram (PDF) ↗</Link>}
           <Link className="btn primary" href={`/designs/${id}/report`}>Report (PDF) ↗</Link>
         </div>
       </div>

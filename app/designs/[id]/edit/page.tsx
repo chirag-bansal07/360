@@ -584,6 +584,7 @@ export default function Editor() {
             { icon: ICON.cube, label: '3D view', note: 'Sun, shadows and shading maps', onClick: () => go(`/designs/${id}/view`) },
             ...(project.type === 'residential' && totals.modules ? [{ icon: ICON.ar, label: 'See it on the roof (AR)', note: 'The panels in true size, through the camera', onClick: () => go(`/designs/${id}/ar`) }] : []),
             { icon: ICON.report, label: 'Report (PDF)', onClick: () => go(`/designs/${id}/report`) },
+            { icon: ICON.report, label: 'Single line diagram (PDF)', note: 'Strings, inverters, breakers and cables', onClick: () => go(`/designs/${id}/sld`) },
           ]} />
       ) : <div className="ed-top">
         <button className="ebtn" onClick={() => go(`/designs/${id}`)}>← Design summary</button>
@@ -602,6 +603,7 @@ export default function Editor() {
           <button className={view === '3d' ? 'on' : ''} onClick={() => show3d('3d')}>3D</button>
         </div>
         <button className="ebtn" onClick={() => go(`/designs/${id}/view`)}>3D view ↗</button>
+        <button className="ebtn" title="Single line diagram as a PDF" onClick={() => go(`/designs/${id}/sld`)}>SLD ↗</button>
         <button className="ebtn primary" onClick={() => go(`/designs/${id}/report`)}>Report ↗</button>
       </div>}
 

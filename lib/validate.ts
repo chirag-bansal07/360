@@ -64,5 +64,24 @@ function sets(v: any): Block[] {
     ...(Array.isArray(b.roofRise) ? { roofRise: [num(b.roofRise[0], -10, 10), num(b.roofRise[1], -10, 10)] as [number, number] } : {}),
   }));
 }
+// What was filled in for the single line diagram. Empty values are left out, so the drawing takes its own.
+export function sldIn(v: any): NonNullable<Design['sld']> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new InputError('The values could not be read. Nothing was saved.');
+  const out: any = {}, has = (k: string) => v[k] !== undefined && v[k] !== null;
+  if (has('mods')) {
+    const all = Object.entries<any>(v.mods); if (all.length > 200) throw new InputError('Too many modules.');
+    out.mods = Object.fromEntries(all.map(([k, m]) => [id(k), { voc: num(m?.voc, 1, 200), vmp: num(m?.vmp, 1, 200), isc: num(m?.isc, 0.1, 60), imp: num(m?.imp, 0.1, 60), beta: num(m?.beta, -1, 0) }]));
+  }
+  if (has('inv')) { const i = v.inv; out.inv = { phase: i.phase === 1 ? 1 : 3, vac: num(i.vac, 100, 1000), vmax: num(i.vmax, 50, 2000), lo: num(i.lo, 10, 2000), hi: num(i.hi, 20, 2000), mppt: Math.round(num(i.mppt, 1, 60)), per: Math.round(num(i.per, 1, 40)), imax: num(i.imax, 1, 2000) }; out.invFor = num(v.invFor, 0, 1e5); }
+  if (has('perString')) out.perString = Math.round(num(v.perString, 0, 60));
+  if (has('tmin')) out.tmin = num(v.tmin, -40, 40);
+  if (has('factor')) out.factor = num(v.factor, 0.3, 1.2);
+  if (has('dcSize')) out.dcSize = [4, 6, 10].includes(v.dcSize) ? v.dcSize : 0;
+  if (Array.isArray(v.lens)) out.lens = [0, 1, 2].map((i) => num(v.lens[i], 0, 5000));
+  if (v.supply === 'lt' || v.supply === 'ht') out.supply = v.supply;
+  for (const k of ['dcdb', 'la']) if (typeof v[k] === 'boolean') out[k] = v[k];
+  for (const k of ['okFor', 'cable2', 'cable3', 'consumer', 'load', 'discom', 'no', 'rev', 'drawn', 'checked']) if (typeof v[k] === 'string' && v[k].trim()) out[k] = v[k].trim().slice(0, 80);
+  return out;
+}
 export const isStructure = (v: any): v is StructureId => STRUCTURES.some((s) => s.id === v);
 export { text as cleanText };
